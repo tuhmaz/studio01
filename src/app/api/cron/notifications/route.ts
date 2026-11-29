@@ -13,7 +13,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { remindOpenShifts } from '@/lib/shift-reminders';
 import { deliverPendingPush } from '@/lib/notifications';
-import { cleanupDemos } from '@/lib/demo';
+import { cleanupDemos, cleanupUnverifiedSignups } from '@/lib/demo';
 
 function authorized(req: NextRequest, secret: string) {
   const given = Buffer.from(req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
@@ -31,5 +31,6 @@ export async function GET(req: NextRequest) {
   const reminders = await remindOpenShifts();
   const push = await deliverPendingPush();
   const demosRemoved = await cleanupDemos();
-  return NextResponse.json({ reminders, push, demosRemoved });
+  const unverifiedRemoved = await cleanupUnverifiedSignups();
+  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved });
 }

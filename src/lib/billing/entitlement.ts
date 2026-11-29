@@ -1,8 +1,9 @@
 /**
  * Darf eine Firma die App nutzen – und wie viele Mitarbeiter?
  *
- *   exempt    → befreit (eigene Firma, Bestandskunden), keine Grenzen
- *   trial     → Testphase (14 Tage ab Registrierung), keine Grenze bei Mitarbeitern
+ *   exempt     → befreit (eigene Firma, Bestandskunden), keine Grenzen
+ *   unverified → selbst registriert, E-Mail noch nicht bestätigt: nur Lesen
+ *   trial      → Testphase (14 Tage ab E-Mail-Bestätigung), keine Grenze bei Mitarbeitern
  *   active    → Abo bezahlt, Grenze = Paketgröße
  *   past_due  → Zahlung fehlgeschlagen: 7 Tage Kulanz, dann nur Lesen
  *   expired   → Testphase vorbei / Abo beendet: nur Lesen
@@ -16,7 +17,7 @@ import { trialDays, type BillingInterval } from '@/lib/billing/pricing';
 export const GRACE_DAYS = 7;
 export const NON_BILLABLE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'CLIENT'];
 
-export type BillingState = 'exempt' | 'trial' | 'active' | 'past_due' | 'expired';
+export type BillingState = 'exempt' | 'unverified' | 'trial' | 'active' | 'past_due' | 'expired';
 
 export interface Entitlement {
   state: BillingState;
@@ -32,7 +33,7 @@ export interface Entitlement {
 }
 
 export class BillingError extends Error {
-  constructor(message: string, public status = 402, public code: 'READ_ONLY' | 'SEAT_LIMIT' | 'BILLING' = 'BILLING') {
+  constructor(message: string, public status = 402, public code: 'READ_ONLY' | 'SEAT_LIMIT' | 'BILLING' | 'UNVERIFIED' = 'BILLING') {
     super(message);
   }
 }
@@ -51,7 +52,8 @@ export async function countBillableSeats(db: Db, companyId: string): Promise<num
 
 export async function getEntitlement(companyId: string, db: Db = sql): Promise<Entitlement> {
   const [company] = await db`
-    SELECT billing_exempt, COALESCE(trial_ends_at, created_at + make_interval(days => ${trialDays()})) AS trial_ends_at
+    SELECT billing_exempt, signup_pending,
+           COALESCE(trial_ends_at, created_at + make_interval(days => ${trialDays()})) AS trial_ends_at
       FROM companies WHERE id = ${companyId}
   `;
   const [sub] = await db`
@@ -69,6 +71,7 @@ export async function getEntitlement(companyId: string, db: Db = sql): Promise<E
     pendingSeats: sub?.pending_seats ?? null,
   };
   if (!company || company.billing_exempt) return { ...base, state: 'exempt', readOnly: false, seatLimit: null };
+  if (company.signup_pending) return { ...base, trialEndsAt: null, state: 'unverified', readOnly: true, seatLimit: null };
 
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
   const paidThrough = sub?.period_end && sub.period_end > today;
@@ -90,6 +93,12 @@ export async function getEntitlement(companyId: string, db: Db = sql): Promise<E
 /** Schreibzugriff verweigern, wenn nur noch gelesen werden darf. */
 export async function assertWritable(companyId: string, db: Db = sql): Promise<void> {
   const e = await getEntitlement(companyId, db);
+  if (e.state === 'unverified') {
+    throw new BillingError(
+      'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse (Link in Ihrem Postfach). Danach beginnt die kostenlose Testphase.',
+      402, 'UNVERIFIED',
+    );
+  }
   if (e.readOnly) {
     throw new BillingError(
       e.state === 'expired' && !e.periodEnd

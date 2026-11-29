@@ -95,14 +95,18 @@ export async function seed(): Promise<Fixtures> {
   return { a: await seedCompany('a'), b: await seedCompany('b') };
 }
 
-export async function tokenFor(company: CompanyFixture, role: Role | 'WORKER2'): Promise<string> {
+export async function tokenFor(
+  company: CompanyFixture,
+  role: Role | 'WORKER2',
+  overrides: { role?: string; email?: string } = {},
+): Promise<string> {
   const user = role === 'WORKER2' ? company.worker2 : company.users[role];
   return createTokenString({
     userId: user.id,
     companyId: company.id,
-    role: role === 'WORKER2' ? 'WORKER' : role,
+    role: overrides.role ?? (role === 'WORKER2' ? 'WORKER' : role),
     name: user.name,
-    email: user.email,
+    email: overrides.email ?? user.email,
   });
 }
 

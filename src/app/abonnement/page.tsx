@@ -28,7 +28,7 @@ import { buildInvoicePdf, type InvoiceData } from '@/lib/billing/invoice-pdf';
 
 interface BillingData {
   entitlement: {
-    state: 'exempt' | 'trial' | 'active' | 'past_due' | 'expired';
+    state: 'exempt' | 'unverified' | 'trial' | 'active' | 'past_due' | 'expired';
     readOnly: boolean; seatLimit: number | null; seatsUsed: number; trialEndsAt: string | null;
     periodEnd: string | null; interval: BillingInterval | null; cancelAtPeriodEnd: boolean; pendingSeats: number | null;
   };
@@ -211,6 +211,7 @@ function AbonnementInner() {
               <CardContent className="p-6 grid grid-cols-1 md:grid-cols-4 gap-4">
                 <Stat icon={<ShieldCheck className="w-4 h-4" />} label="Status" value={
                   e!.state === 'exempt' ? 'Befreit'
+                    : e!.state === 'unverified' ? 'E-Mail bestätigen'
                     : e!.state === 'trial' ? `Testphase · noch ${trialDaysLeft} ${trialDaysLeft === 1 ? 'Tag' : 'Tage'}`
                     : e!.state === 'active' ? (e!.cancelAtPeriodEnd ? 'Gekündigt' : 'Aktiv')
                     : e!.state === 'past_due' ? 'Zahlung offen'

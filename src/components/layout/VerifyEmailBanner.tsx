@@ -12,7 +12,9 @@ export function VerifyEmailBanner() {
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [message, setMessage] = useState('');
 
-  if (hidden || !userProfile?.mailEnabled || userProfile.emailVerified !== false) return null;
+  // Neue Firma ohne bestätigte Adresse: nur Lesen, bis bestätigt – nicht ausblendbar.
+  const blocking = userProfile?.billing?.state === 'unverified';
+  if ((hidden && !blocking) || !userProfile?.mailEnabled || userProfile.emailVerified !== false) return null;
 
   const send = async () => {
     setState('sending');
@@ -34,14 +36,16 @@ export function VerifyEmailBanner() {
       <span className="flex-1 min-w-[200px]">
         {state === 'sent' || state === 'error'
           ? message
-          : <>Bitte bestätigen Sie Ihre E-Mail-Adresse <b>{userProfile.email}</b> – sonst funktioniert „Passwort vergessen“ nicht.</>}
+          : blocking
+            ? <>Fast geschafft: Bitte bestätigen Sie Ihre E-Mail-Adresse <b>{userProfile.email}</b> über den Link in Ihrem Postfach. Danach beginnt Ihre kostenlose Testphase – bis dahin können Sie sich alles ansehen.</>
+            : <>Bitte bestätigen Sie Ihre E-Mail-Adresse <b>{userProfile.email}</b> – sonst funktioniert „Passwort vergessen“ nicht.</>}
       </span>
       {state !== 'sent' && (
         <Button size="sm" variant="outline" className="h-8 rounded-lg bg-white" onClick={send} disabled={state === 'sending'}>
           {state === 'sending' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Bestätigungslink senden'}
         </Button>
       )}
-      <button onClick={() => setHidden(true)} aria-label="Ausblenden" className="p-1 rounded hover:bg-amber-100"><X className="w-4 h-4" /></button>
+      {!blocking && <button onClick={() => setHidden(true)} aria-label="Ausblenden" className="p-1 rounded hover:bg-amber-100"><X className="w-4 h-4" /></button>}
     </div>
   );
 }

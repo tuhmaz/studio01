@@ -2,11 +2,17 @@
  * GET  /api/auth/register — { enabled, termsUrl, privacyUrl } for the login and sign-up pages.
  * POST /api/auth/register — creates a company and its first ADMIN, then signs in.
  *
- * Only available when ALLOW_SIGNUP=true. Limited to 5 sign-ups per IP and hour.
+ * Only available when ALLOW_SIGNUP=true. Limited to 5 sign-ups per IP and hour;
+ * a hidden honeypot field catches simple bots.
+ *
+ * With e-mail configured, the company starts read-only ("unverified") and the
+ * 14-day trial begins when the address is confirmed. Unconfirmed sign-ups are
+ * deleted after 7 days. Optional: start with sample data (withSampleData).
  */
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import sql from '@/lib/db';
+import sql, { type Db } from '@/lib/db';
+import { seedSampleData } from '@/lib/sample-data';
 import { createSession } from '@/lib/auth-server';
 import { writeAuditLog } from '@/lib/audit';
 import { getRequestIp, getUserAgent } from '@/lib/request-context';
@@ -53,6 +59,10 @@ export async function POST(req: NextRequest) {
   if (!body || typeof body !== 'object') {
     return NextResponse.json({ error: 'Ungültige Anfrage' }, { status: 400 });
   }
+  // Honeypot: für Menschen unsichtbares Feld – ausgefüllt ⇒ Bot.
+  if (typeof body.website === 'string' && body.website.trim()) {
+    return NextResponse.json({ error: 'Ungültige Anfrage' }, { status: 400 });
+  }
   const problem = validateSignup(body);
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
@@ -67,21 +77,26 @@ export async function POST(req: NextRequest) {
   const email = String(body.email).trim().toLowerCase();
   const passwordHash = await bcrypt.hash(String(body.password), 12);
   const companyId = companyIdFromName(companyName);
+  // Ohne E-Mail-Versand kann niemand bestätigen – dann startet die Testphase sofort.
+  const pending = mailEnabled();
+  const withSampleData = body.withSampleData === true;
 
   let user: { id: string };
   try {
     user = await sql.begin(async tx => {
       await tx`SELECT set_config('app.company_id', ${companyId}, true)`;
-      // Neue Firmen starten mit der Testphase (14 Tage, BILLING_TRIAL_DAYS).
+      // Testphase (14 Tage, BILLING_TRIAL_DAYS) – ab Bestätigung der E-Mail, sonst sofort.
       await tx`
-        INSERT INTO companies (id, name, email, billing_email, trial_ends_at)
-        VALUES (${companyId}, ${companyName}, ${email}, ${email}, NOW() + make_interval(days => ${trialDays()}))
+        INSERT INTO companies (id, name, email, billing_email, trial_ends_at, signup_pending, created_via)
+        VALUES (${companyId}, ${companyName}, ${email}, ${email},
+                ${pending ? null : tx`NOW() + make_interval(days => ${trialDays()})`}, ${pending}, 'signup')
       `;
       const [created] = await tx`
         INSERT INTO users (company_id, name, email, password_hash, role, contract_type, hourly_rate)
         VALUES (${companyId}, ${name}, ${email}, ${passwordHash}, 'ADMIN', 'VOLLZEIT', 0)
         RETURNING id
       `;
+      if (withSampleData) await seedSampleData(tx as unknown as Db, { companyId, actorId: created.id as string });
       return created as { id: string };
     }) as { id: string };
   } catch (error) {
@@ -98,7 +113,7 @@ export async function POST(req: NextRequest) {
     action: 'company.registered',
     entityType: 'companies',
     entityId: companyId,
-    newValue: { companyName, adminUserId: user.id, termsAcceptedAt: new Date().toISOString() },
+    newValue: { companyName, adminUserId: user.id, termsAcceptedAt: new Date().toISOString(), withSampleData, pending },
     ipAddress,
     userAgent,
   });
@@ -108,5 +123,5 @@ export async function POST(req: NextRequest) {
   if (mailEnabled()) {
     await sendVerification(user.id).catch(error => console.error('[auth/register] verify mail', error));
   }
-  return NextResponse.json({ companyId, userId: user.id }, { status: 201 });
+  return NextResponse.json({ companyId, userId: user.id, pendingVerification: pending }, { status: 201 });
 }

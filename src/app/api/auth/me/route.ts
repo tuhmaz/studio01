@@ -3,6 +3,7 @@ import sql from '@/lib/db';
 import { getSession } from '@/lib/auth-server';
 import { mailEnabled } from '@/lib/mail';
 import { getEntitlement } from '@/lib/billing/entitlement';
+import { isPlatformAdmin } from '@/lib/platform';
 
 export async function GET() {
   const session = await getSession();
@@ -20,6 +21,7 @@ export async function GET() {
     // Demo-Firmen senden keine E-Mails (keine Einladungen, kein „Passwort vergessen“).
     mailEnabled: mailEnabled() && !row?.is_demo,
     demo: row?.is_demo ? { expiresAt: row.demo_expires_at } : null,
+    platformAdmin: isPlatformAdmin(session),
     billing: { state: e.state, readOnly: e.readOnly, trialEndsAt: e.trialEndsAt, seatsUsed: e.seatsUsed, seatLimit: e.seatLimit },
   });
 }

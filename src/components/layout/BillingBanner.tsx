@@ -11,7 +11,8 @@ import { useAuth } from '@/db/provider';
 export function BillingBanner() {
   const { userProfile } = useAuth();
   const b = userProfile?.billing;
-  if (!b || b.state === 'exempt' || b.state === 'active') return null;
+  // „unverified“ zeigt der VerifyEmailBanner (mit Button zum erneuten Senden).
+  if (!b || b.state === 'exempt' || b.state === 'active' || b.state === 'unverified') return null;
   const role = String(userProfile?.role ?? '');
   const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
   const action = isAdmin

@@ -20,6 +20,8 @@ export interface UserProfile {
   billing?: { state: string; readOnly: boolean; trialEndsAt: string | null; seatsUsed: number; seatLimit: number | null };
   /** Live-Demo: wann die Demo-Firma gelöscht wird. */
   demo?: { expiresAt: string } | null;
+  /** Betreiber der Plattform (Seite „Plattform“). */
+  platformAdmin?: boolean;
 }
 
 interface AuthState {
@@ -54,6 +56,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             mailEnabled:   data.mailEnabled,
             billing:       data.billing,
             demo:          data.demo,
+            platformAdmin: data.platformAdmin === true,
           };
           setUserProfile(profile);
           syncLocalStorage(profile);
