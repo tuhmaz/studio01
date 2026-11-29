@@ -5,6 +5,7 @@
  * or {} to geocode the address saved in the company settings.
  * Requires settings.manage. Returns the stored point.
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { geocodeAddress } from '@/lib/geo';
@@ -19,6 +20,8 @@ function isCoordinate(value: unknown, max: number): value is number {
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'settings.manage')) {
     return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   }

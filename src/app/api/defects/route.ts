@@ -5,6 +5,7 @@
  * PATCH /api/defects           — { id, status?, response? }
  *        status: open | scheduled | done | rejected; response: Antwort an die Hausverwaltung
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { hasPermission } from '@/lib/permissions';
@@ -78,6 +79,8 @@ export async function GET(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'clients.manage')) return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
 
   try {

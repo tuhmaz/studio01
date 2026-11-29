@@ -3,6 +3,7 @@
  * Mitarbeiter legt über den Link sein eigenes Passwort fest. Ein älterer
  * Einladungslink wird damit ungültig. Recht: users.create (Admin).
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { hasPermission } from '@/lib/permissions';
@@ -14,6 +15,8 @@ import { takeRateLimit } from '@/lib/rate-limit';
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'users.create')) return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   const body = await req.json().catch(() => null);
   const userId = typeof body?.userId === 'string' ? body.userId : '';

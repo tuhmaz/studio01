@@ -108,7 +108,10 @@ export async function retryFailed(op: FailedOp) {
 
 /** Netzfehler/Serverstörung (später erneut) vs. Ablehnung des Inhalts (anzeigen). */
 function isRejection(error: unknown) {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 408 && error.status !== 429;
+  // 402 = Abo der Firma abgelaufen (nur Lesen): echte Arbeitszeiten nicht verwerfen,
+  // sondern warten lassen – nach der Zahlung werden sie automatisch gesendet.
+  return error instanceof ApiError && error.status >= 400 && error.status < 500
+    && error.status !== 401 && error.status !== 402 && error.status !== 408 && error.status !== 429;
 }
 
 async function send(op: Op) {

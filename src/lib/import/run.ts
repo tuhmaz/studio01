@@ -29,6 +29,7 @@ import {
 import { serviceLabel } from '@/lib/services';
 import { mailEnabled } from '@/lib/mail';
 import { sendInvite } from '@/lib/account-mail';
+import { assertSeatLimit } from '@/lib/billing/entitlement';
 
 export interface RowResult {
   /** Zeilennummer in der Datei (Kopfzeile = 1). */
@@ -280,6 +281,7 @@ export async function importUsers(
       `;
       created.push(row.id as string);
     }
+    await assertSeatLimit(db, session.companyId);
     return created;
   });
 

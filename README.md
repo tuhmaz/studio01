@@ -96,6 +96,29 @@ Workers are taken from the site's previous Winterdienst task; without
 them the task stays a draft for the office. Recording the work in the app
 marks the task as done.
 
+## Abonnement (Mollie)
+
+Prices net + 19 % VAT: **monthly** 45 € incl. 4 employees + 6 €/additional,
+**yearly** 810 € incl. 10 employees + 60 €/additional (two months free).
+"Employees" = every account except admins and portal logins that is employed
+today. 14-day trial for new sign-ups; all companies that existed before
+migration 0014 are exempt (own company).
+
+- Admin → Abonnement: choose plan and package size → Mollie checkout (SEPA,
+  card, PayPal …). The first payment creates the mandate; the Mollie
+  subscription starts at the end of the first period and renews automatically.
+- Package larger: immediately, prorated charge via the mandate. Smaller: from
+  the next period. Creating more employees than the package allows is blocked.
+- Payment failed: 7 days grace, then **read only** (data visible/exportable,
+  no new entries; worker app keeps entries on the phone until paid). Trial over
+  or subscription ended: read only.
+- Invoices (§ 14 UStG, GoBD): gapless numbers per year (RE-2026-00001),
+  immutable snapshot of seller and buyer, PDF in the browser.
+
+Setup: migration `0014_billing.sql`; `MOLLIE_API_KEY`; `NEXT_PUBLIC_APP_URL`
+(https – Mollie calls `/api/billing/webhook`); `SELLER_*` (address, USt-IdNr.
+or Steuernummer, register). Prices via `BILLING_*` (see `.env.example`).
+
 ## E-Mail
 
 Own mailbox via SMTP (IONOS, Strato, Google Workspace, …). Set `SMTP_HOST`,

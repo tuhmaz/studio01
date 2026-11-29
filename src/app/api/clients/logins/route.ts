@@ -5,6 +5,7 @@
  * DELETE /api/clients/logins?userId=… — Zugang löschen (wirkt sofort: die
  *                                       Sitzung wird beim nächsten Aufruf abgewiesen)
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import bcrypt from 'bcryptjs';
 import { mailEnabled } from '@/lib/mail';
 import { sendInvite } from '@/lib/account-mail';
@@ -22,6 +23,8 @@ const MIN_PASSWORD_LENGTH = 12;
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'clients.manage') || !hasPermission(session, 'users.create')) {
     return NextResponse.json({ error: 'Nur Administratoren dürfen Portal-Zugänge anlegen.' }, { status: 403 });
   }
@@ -80,6 +83,8 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'clients.manage') || !hasPermission(session, 'users.delete')) {
     return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   }

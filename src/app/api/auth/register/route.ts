@@ -12,6 +12,7 @@ import { writeAuditLog } from '@/lib/audit';
 import { getRequestIp, getUserAgent } from '@/lib/request-context';
 import { companyIdFromName, isSignupEnabled, validateSignup } from '@/lib/signup';
 import { mailEnabled } from '@/lib/mail';
+import { trialDays } from '@/lib/billing/pricing';
 import { sendVerification } from '@/lib/account-mail';
 
 const WINDOW_MS = 60 * 60 * 1000;
@@ -71,7 +72,11 @@ export async function POST(req: NextRequest) {
   try {
     user = await sql.begin(async tx => {
       await tx`SELECT set_config('app.company_id', ${companyId}, true)`;
-      await tx`INSERT INTO companies (id, name, email) VALUES (${companyId}, ${companyName}, ${email})`;
+      // Neue Firmen starten mit der Testphase (14 Tage, BILLING_TRIAL_DAYS).
+      await tx`
+        INSERT INTO companies (id, name, email, billing_email, trial_ends_at)
+        VALUES (${companyId}, ${companyName}, ${email}, ${email}, NOW() + make_interval(days => ${trialDays()}))
+      `;
       const [created] = await tx`
         INSERT INTO users (company_id, name, email, password_hash, role, contract_type, hourly_rate)
         VALUES (${companyId}, ${name}, ${email}, ${passwordHash}, 'ADMIN', 'VOLLZEIT', 0)

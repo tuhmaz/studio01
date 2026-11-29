@@ -8,6 +8,7 @@
  * für heute an. Sobald der Dienstleister ihn veröffentlicht, sieht der Kunde
  * "Eingeplant", nach Abschluss "Erledigt".
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { randomUUID } from 'node:crypto';
 import { createNotifications, officeUserIds, scheduleDelivery } from '@/lib/notifications';
 import { NextRequest, NextResponse } from 'next/server';
@@ -80,6 +81,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await requirePortalSession(req);
   if (session instanceof NextResponse) return session;
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
 
   let body: Record<string, unknown>;
   try {

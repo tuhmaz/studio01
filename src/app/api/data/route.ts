@@ -4,6 +4,7 @@ import sql, { withTenant, type Db } from '@/lib/db';
 import { getRequestSession } from '@/lib/request-context';
 import { LEAD_ROLES, TeamLeadError, assertMayRecordTime } from '@/lib/team-lead';
 import { notifyAssignmentChanges, snapshotAssignments } from '@/lib/notifications';
+import { BillingError, assertSeatLimit, assertWritable } from '@/lib/billing/entitlement';
 import {
   EmploymentError, assertAssignmentStaffEmployed, assertNoEmployeeHistory, normalizeContractFields, removeFromAssignmentsAfterExit,
 } from '@/lib/employment-server';
@@ -104,6 +105,8 @@ const SELF_SETTABLE_TIME_ENTRY_STATUSES = new Set(['OPEN', 'PENDING', 'SUBMITTED
 // excluded — only an existing SUPER_ADMIN may grant it (see assertRoleAssignment).
 const ASSIGNABLE_ROLES = new Set<Role>(['ADMIN', 'MANAGER', 'ACCOUNTANT', 'LEADER', 'WORKER']);
 
+const WRITE_ACTIONS = new Set(['insert', 'upsert', 'update', 'delete']);
+
 function err(msg: string, status = 400) {
   return NextResponse.json({ error: msg }, { status });
 }
@@ -112,6 +115,7 @@ function safeDataError(error: unknown): { message: string; status: number } {
   if (error instanceof MediaError) return { message: error.message, status: 400 };
   if (error instanceof TeamLeadError) return { message: error.message, status: 403 };
   if (error instanceof EmploymentError) return { message: error.message, status: 400 };
+  if (error instanceof BillingError) return { message: error.message, status: error.status };
   // A database CHECK constraint rejected a value (e.g. an out-of-range setting).
   if ((error as { code?: string })?.code === '23514') return { message: 'Ungültiger Wert', status: 400 };
   const message = error instanceof Error ? error.message : String(error);
@@ -416,6 +420,8 @@ export async function POST(req: NextRequest) {
   const { action, orderBy } = body;
 
   try {
+    // Nur Lesen, wenn Testphase/Abo abgelaufen ist (Abfragen bleiben erlaubt).
+    if (WRITE_ACTIONS.has(String(action))) await assertWritable(session.companyId);
     return await withTenant(session.companyId, async db => {
       switch (action) {
         case 'query': {
@@ -531,6 +537,7 @@ export async function POST(req: NextRequest) {
             ? await snapshotAssignments(db, session.companyId, rows.map(r => String(r.id ?? '')))
             : null;
           const inserted = await db`INSERT INTO ${db(table)} ${db(rows)} RETURNING *`;
+          if (table === 'users') await assertSeatLimit(db, session.companyId);
           if (beforeInsert) await assertAssignmentStaffEmployed(db, session.companyId, beforeInsert, inserted.map(r => r.id as string));
           if (beforeInsert) await notifyAssignmentChanges(db, session.companyId, beforeInsert, inserted.map(r => r.id as string), session.userId);
           return NextResponse.json({ data: inserted });
@@ -569,6 +576,7 @@ export async function POST(req: NextRequest) {
             ${table === 'users' ? db`AND ${db(table)}.role <> 'CLIENT'` : db``}
             RETURNING *
           `;
+          if (table === 'users') await assertSeatLimit(db, session.companyId);
           if (beforeUpsert) await assertAssignmentStaffEmployed(db, session.companyId, beforeUpsert, upserted.map(r => r.id as string));
           if (table === 'users' && rows.some(r => r.contract_end)) {
             await removeFromAssignmentsAfterExit(db, session.companyId, upserted.map(r => String(r.id)));
@@ -623,6 +631,8 @@ export async function POST(req: NextRequest) {
           const updated = await db`
             UPDATE ${db(table)} SET ${db(rows[0])} WHERE ${whereClause} RETURNING *
           `;
+          // Rolle/Ein-/Austritt geändert → Paketgröße noch eingehalten?
+          if (table === 'users') await assertSeatLimit(db, session.companyId);
           if (beforeUpdate) await assertAssignmentStaffEmployed(db, session.companyId, beforeUpdate, updated.map(r => r.id as string));
           if (table === 'users' && rows[0]?.contract_end) {
             await removeFromAssignmentsAfterExit(db, session.companyId, updated.map(r => String(r.id)));
