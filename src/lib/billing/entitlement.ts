@@ -42,6 +42,7 @@ export async function countBillableSeats(db: Db, companyId: string): Promise<num
     SELECT count(*)::int AS n FROM users
      WHERE company_id = ${companyId}
        AND role NOT IN ${db(NON_BILLABLE_ROLES)}
+       AND email NOT LIKE '%@beispiel.invalid'   -- Beispiel-Mitarbeiter zählen nicht
        AND (contract_start IS NULL OR contract_start <= (NOW() AT TIME ZONE 'Europe/Berlin')::date)
        AND (contract_end IS NULL OR contract_end >= (NOW() AT TIME ZONE 'Europe/Berlin')::date)
   `;

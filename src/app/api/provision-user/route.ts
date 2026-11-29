@@ -1,3 +1,4 @@
+import { accountEmail } from '@/lib/demo';
 import { BillingError, assertSeatLimit, billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
   }
 
   const name = String(body.name ?? '').trim();
-  const email = String(body.email ?? '').toLowerCase().trim();
+  const email = await accountEmail(session.companyId, String(body.email ?? '').toLowerCase().trim());
   // Einladung per E-Mail: der Mitarbeiter legt sein Passwort selbst fest.
   const invite = body.sendInvite === true;
   if (invite && !mailEnabled()) return bad('E-Mail-Versand ist auf diesem Server nicht eingerichtet.', 503);

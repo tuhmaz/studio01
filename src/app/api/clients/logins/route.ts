@@ -5,6 +5,7 @@
  * DELETE /api/clients/logins?userId=… — Zugang löschen (wirkt sofort: die
  *                                       Sitzung wird beim nächsten Aufruf abgewiesen)
  */
+import { accountEmail } from '@/lib/demo';
 import { billingBlock } from '@/lib/billing/entitlement';
 import bcrypt from 'bcryptjs';
 import { mailEnabled } from '@/lib/mail';
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => { throw new PortalError('Ungültige Anfrage'); });
     const clientId = typeof body.clientId === 'string' ? body.clientId : '';
     const name = cleanText(body.name, 200);
-    const email = (cleanText(body.email, 200) ?? '').toLowerCase();
+    const email = await accountEmail(session.companyId, (cleanText(body.email, 200) ?? '').toLowerCase());
     const invite = body.sendInvite === true;
     if (invite && !mailEnabled()) throw new PortalError('E-Mail-Versand ist auf diesem Server nicht eingerichtet.', 503);
     const password = invite ? generatePassword(24) : String(body.password ?? '');

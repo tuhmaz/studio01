@@ -18,6 +18,8 @@ export interface UserProfile {
   mailEnabled?: boolean;
   /** Abo-Zustand der Firma (Hinweisleiste). */
   billing?: { state: string; readOnly: boolean; trialEndsAt: string | null; seatsUsed: number; seatLimit: number | null };
+  /** Live-Demo: wann die Demo-Firma gelöscht wird. */
+  demo?: { expiresAt: string } | null;
 }
 
 interface AuthState {
@@ -51,6 +53,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             emailVerified: data.emailVerified,
             mailEnabled:   data.mailEnabled,
             billing:       data.billing,
+            demo:          data.demo,
           };
           setUserProfile(profile);
           syncLocalStorage(profile);
@@ -98,7 +101,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // E-Mail-Status nachladen (für den Bestätigungshinweis und Einladungen).
       fetch('/api/auth/me').then(r => (r.ok ? r.json() : null)).then(me => {
         if (me?.userId === profile.id) {
-          setUserProfile(p => (p ? { ...p, emailVerified: me.emailVerified, mailEnabled: me.mailEnabled, billing: me.billing } : p));
+          setUserProfile(p => (p ? { ...p, emailVerified: me.emailVerified, mailEnabled: me.mailEnabled, billing: me.billing, demo: me.demo } : p));
         }
       }).catch(() => undefined);
     } catch (e: any) {

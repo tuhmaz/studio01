@@ -10,6 +10,7 @@
  *               Jeder bekommt ein zufälliges Startpasswort, das nur in der
  *               Antwort des Imports steht (Zugangsdaten-Liste zum Herunterladen).
  */
+import { demoEmail, isDemoCompany } from '@/lib/demo';
 import { randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import sql, { withTenant, type Db } from '@/lib/db';
@@ -258,6 +259,10 @@ export async function importUsers(
 ): Promise<ImportResult> {
   if (sendInvites && !mailEnabled()) throw new ImportError('E-Mail-Versand ist auf diesem Server nicht eingerichtet.');
   checkSize(rows, MAX_IMPORT_ROWS.users);
+  // Live-Demo: keine echten Adressen belegen.
+  if (await isDemoCompany(session.companyId)) {
+    rows = rows.map(r => (r.email ? { ...r, email: demoEmail(session.companyId, r.email.trim()) } : r));
+  }
   const plans = await planUsers(session, rows);
   const todo = plans.filter(p => p.result.status === 'new' && p.data);
   if (dryRun || todo.length === 0) return summarize(plans.map(p => p.result), 0);
