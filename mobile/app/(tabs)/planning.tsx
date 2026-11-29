@@ -2,6 +2,7 @@
  * Einsatzplanung — mobile version mirroring the web deployment page.
  * Flow: pick date → pick site (shows monthly due services) → pick team → save
  */
+import { isEmployedOn } from '@/utils/employment';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
@@ -76,6 +77,8 @@ interface Worker {
   id: string;
   name: string;
   role: string;
+  contract_start?: string | null;
+  contract_end?: string | null;
 }
 
 interface Deployment {
@@ -189,7 +192,8 @@ export default function PlanningScreen() {
         }),
       ]);
       setSites(sRes.data ?? []);
-      setWorkers((wRes.data ?? []).filter((w: any) => isFieldRole(w.role)));
+      // Nur wer am Plantag beschäftigt ist (Ein-/Austritt).
+      setWorkers((wRes.data ?? []).filter((w: any) => isFieldRole(w.role) && isEmployedOn(w, selectedDate)));
       setDeployments(
         (dRes.data ?? []).map((r: any) => ({
           id: r.id,

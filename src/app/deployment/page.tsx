@@ -1,6 +1,7 @@
 
 "use client";
 
+import { isEmployedOn } from '@/lib/employment';
 import React, { useEffect, useState } from 'react';
 import { Shell } from '@/components/layout/Shell';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
@@ -131,6 +132,8 @@ export default function DeploymentPage() {
     if (!workersRaw) return null;
     return (workersRaw as any[])
       .filter((w: any) => w.role === 'WORKER' || w.role === 'LEADER')
+      // Nur wer am gewählten Tag beschäftigt ist (Ein-/Austritt).
+      .filter((w: any) => isEmployedOn(w, selectedDateString))
       .map((w: any) => ({
         id: w.id,
         companyId: w.company_id,
@@ -138,7 +141,7 @@ export default function DeploymentPage() {
         role: w.role,
         avatarUrl: w.avatar_url,
       }));
-  }, [workersRaw]);
+  }, [workersRaw, selectedDateString]);
 
   const { data: todaysDeploymentsRaw, refresh: refreshDeployments } = useQuery({
     table: 'job_assignments',

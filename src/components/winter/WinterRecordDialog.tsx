@@ -7,6 +7,7 @@
  * - Büro (winter.manage) auf der Winterdienst-Seite: Nachtrag für einen Mitarbeiter
  *   bis 72 Stunden rückwirkend; dann ohne GPS (die Büro-Position wäre kein Nachweis).
  */
+import { isEmployedOn } from '@/lib/employment';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Camera, Loader2, Snowflake, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,7 @@ export interface RecordSite {
   winter_areas: string[];
 }
 
-interface Employee { id: string; name: string }
+interface Employee { id: string; name: string; contract_start?: string | null; contract_end?: string | null }
 
 interface Props {
   site: RecordSite;
@@ -85,11 +86,12 @@ export function WinterRecordDialog({ site, backOffice = false, defaultEmployeeNa
     fetch('/api/data', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'query', table: 'users', select: 'id,name,role', orderBy: { column: 'name' } }),
+      body: JSON.stringify({ action: 'query', table: 'users', select: 'id,name,role,contract_start,contract_end', orderBy: { column: 'name' } }),
     })
       .then(r => r.json())
       .then(({ data }) => {
-        const list: Employee[] = (data ?? []).map((u: Employee) => ({ id: u.id, name: u.name }));
+        const list: Employee[] = (data ?? []).filter((u: { role?: string }) => u.role !== 'CLIENT')
+          .map((u: Employee) => ({ id: u.id, name: u.name, contract_start: u.contract_start, contract_end: u.contract_end }));
         setEmployees(list);
         const preset = defaultEmployeeName ? list.find(e => e.name === defaultEmployeeName) : undefined;
         if (preset) setEmployeeId(preset.id);
@@ -176,7 +178,10 @@ export function WinterRecordDialog({ site, backOffice = false, defaultEmployeeNa
                 <Label>Mitarbeiter *</Label>
                 <Select value={employeeId} onValueChange={setEmployeeId}>
                   <SelectTrigger className="h-11"><SelectValue placeholder="Wer war im Einsatz?" /></SelectTrigger>
-                  <SelectContent>{employees.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent>
+                  <SelectContent>{employees
+                    // Nur wer am Tag der Arbeit beschäftigt war.
+                    .filter(e => isEmployedOn(e, performedAt.slice(0, 10)) || e.id === employeeId)
+                    .map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">

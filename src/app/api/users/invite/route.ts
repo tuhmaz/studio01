@@ -20,9 +20,11 @@ export async function POST(req: NextRequest) {
   if (!/^[0-9a-f-]{36}$/i.test(userId)) return NextResponse.json({ error: 'userId erforderlich' }, { status: 400 });
 
   const [user] = await withTenant(session.companyId, db => db`
-    SELECT id, email, role FROM users WHERE id = ${userId} AND company_id = ${session.companyId}
+    SELECT id, email, role, (contract_end IS NOT NULL AND contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
+      FROM users WHERE id = ${userId} AND company_id = ${session.companyId}
   `);
   if (!user) return NextResponse.json({ error: 'Mitarbeiter nicht gefunden' }, { status: 404 });
+  if (user.exited) return NextResponse.json({ error: 'Der Mitarbeiter ist ausgeschieden. Für einen Zugang zuerst das Austrittsdatum entfernen.' }, { status: 400 });
   if (user.role === 'CLIENT' && !hasPermission(session, 'clients.manage')) {
     return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   }

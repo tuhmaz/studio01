@@ -4,6 +4,7 @@
  * GET  /api/auth/mobile - verify Bearer token, returns user profile
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { fmtDate } from '@/lib/employment';
 import bcrypt from 'bcryptjs';
 import { createTokenString, verifyTokenString, revokeUserSessions } from '@/lib/auth-server';
 import { writeAuditLog } from '@/lib/audit';
@@ -75,7 +76,8 @@ export async function POST(req: NextRequest) {
 
     const [user] = await sql`
       SELECT u.id, u.company_id, u.name, u.email, u.password_hash, u.role,
-             u.can_login_with_password, c.name as company_name
+             u.can_login_with_password, c.name as company_name,
+             u.contract_end, (u.contract_end IS NOT NULL AND u.contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
         FROM public.users u
         JOIN public.companies c ON c.id = u.company_id
        WHERE u.email = ${normalizedEmail}
@@ -99,6 +101,13 @@ export async function POST(req: NextRequest) {
     }
 
     clearAttempts(key);
+    if (user.exited) {
+      // Erst nach korrektem Passwort, damit niemand Austritte abfragen kann.
+      return NextResponse.json(
+        { error: `Ihr Zugang ist beendet (Austritt am ${fmtDate(user.contract_end)}). Bitte wenden Sie sich an das Büro.` },
+        { status: 403 },
+      );
+    }
     if (String(user.role).toUpperCase() === 'CLIENT') {
       return NextResponse.json(
         { error: 'Dieses Konto ist ein Kundenportal-Zugang. Bitte im Browser anmelden.' },
