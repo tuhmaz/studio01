@@ -23,8 +23,9 @@ import {
   Clock, Users, TrendingUp, MapPin, Loader2,
   Timer, ChevronRight, AlertCircle, FileDown, X, FileText, Image as ImageIcon, Trash2, Edit2
 } from 'lucide-react';
-import { simulatePayroll } from '@/lib/payroll';
-import { generateArbeitszeitnachweis, generateLohnzettel, LohnExportEntry, CompanySettings, save } from '@/lib/export-lohn';
+import { generateArbeitszeitnachweis, LohnExportEntry, CompanySettings, save } from '@/lib/export-lohn';
+import { buildPayslipPdf } from '@/lib/payroll/payslip-pdf';
+import { api as payrollApi, type PayslipDetail } from '@/components/payroll/types';
 import { User, JobSite } from '@/lib/types';
 import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
@@ -408,7 +409,16 @@ function WorkerDetailDialog({
 
   const { user, entries, remoteBonusMinutes, billableMinutes, overtimeMinutes,
           brutto, visitedSites } = stats;
-  const payroll = simulatePayroll(user, brutto);
+  // Entgeltabrechnung aus der Lohnabrechnung (abgeschlossen › Entwurf › Vorschau)
+  const [payslip, setPayslip] = useState<PayslipDetail | null>(null);
+  const [payslipError, setPayslipError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setPayslip(null); setPayslipError(null);
+    payrollApi<PayslipDetail>({ action: 'preview', employeeId: user.id, year, month: month + 1 })
+      .then(setPayslip).catch(e => setPayslipError(e.message));
+  }, [open, user.id, year, month]);
+  const calc = payslip?.snapshot.calc;
 
   const byDate = useMemo(() => {
     const groups: Record<string, EnrichedEntry[]> = {};
@@ -422,7 +432,15 @@ function WorkerDetailDialog({
   }, [entries]);
 
   const handleExport = async (type: 'stunden' | 'lohn') => {
-    const generator = type === 'stunden' ? generateArbeitszeitnachweis : generateLohnzettel;
+    if (type === 'lohn') {
+      if (!payslip) return;
+      const pdf = buildPayslipPdf(payslip.snapshot, {
+        status: payslip.status, version: payslip.version, finalizedAt: payslip.finalizedAt, logoData: company?.logoData,
+      });
+      onShowPdf('lohn', `${URL.createObjectURL(pdf.blob)}#filename=${encodeURIComponent(pdf.filename)}`);
+      return;
+    }
+    const generator = generateArbeitszeitnachweis;
 
     // SVG-Unterschrift → PNG konvertieren (jsPDF unterstützt kein SVG in addImage)
     let signatureData: string | undefined = user.signatureData;
@@ -478,7 +496,7 @@ function WorkerDetailDialog({
               { label: 'Vergütete Zeit', value: fmtMin(billableMinutes) },
               { label: 'Fahrtabzug', value: remoteBonusMinutes !== 0 ? fmtMin(remoteBonusMinutes) : '—' },
               { label: 'Überstunden', value: fmtMin(overtimeMinutes) },
-              { label: 'Brutto', value: fmtCurrency(brutto) },
+              { label: 'Brutto', value: fmtCurrency(calc?.gesamtbrutto ?? brutto) },
             ].map(({ label, value }) => (
               <div key={label} className="bg-white/10 rounded-2xl p-3 text-center">
                 <p className="text-[9px] font-black uppercase tracking-widest text-white/60">{label}</p>
@@ -505,6 +523,8 @@ function WorkerDetailDialog({
             variant="secondary"
             className="font-black text-[10px] uppercase tracking-widest rounded-xl gap-2 bg-white/20 text-white hover:bg-white/30 border border-white/20"
             onClick={() => handleExport('lohn')}
+            disabled={!payslip}
+            title={payslipError ?? undefined}
           >
             <FileDown className="w-3.5 h-3.5" />
             Lohnzettel
@@ -666,21 +686,29 @@ function WorkerDetailDialog({
 
             {/* ── Payroll tab ── */}
             <TabsContent value="payroll" className="p-5 mt-0">
+              {payslipError ? (
+                <p className="text-sm text-muted-foreground">{payslipError}</p>
+              ) : !calc ? (
+                <div className="py-8 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
+              ) : (
               <div className="space-y-3">
                 <div className="flex justify-between items-center text-base font-black">
                   <span>Bruttolohn</span>
-                  <span className="text-primary">{fmtCurrency(brutto)}</span>
+                  <span className="text-primary">{fmtCurrency(calc.gesamtbrutto)}</span>
                 </div>
                 <Separator />
-                {[
-                  { label: `Lohnsteuer (SK ${user.taxClass ?? 1})`, value: payroll.lohnsteuer },
-                  ...(payroll.soli > 0 ? [{ label: 'Solidaritätszuschlag', value: payroll.soli }] : []),
-                  ...(payroll.kirchensteuer > 0 ? [{ label: 'Kirchensteuer', value: payroll.kirchensteuer }] : []),
-                  { label: `Krankenversicherung (${(14.6 + payroll.kvZusatzRate).toFixed(2)}% / 2 = ${(7.3 + payroll.kvZusatzRate / 2).toFixed(2)}% AN)`, value: payroll.krankenversicherung },
-                  { label: 'Rentenversicherung (9,3% AN)', value: payroll.rentenversicherung },
-                  { label: 'Arbeitslosenversicherung (1,3% AN)', value: payroll.arbeitslosenversicherung },
-                  { label: `Pflegeversicherung (${(user.kinder ?? 0) > 0 ? '1,7%' : '2,0%'} AN)`, value: payroll.pflegeversicherung },
-                ].map(({ label, value }) => (
+                {(calc.category === 'MINIJOB'
+                  ? [{ label: 'Rentenversicherung (Eigenanteil Minijob)', value: calc.abzuege.rv }]
+                  : [
+                      { label: `Lohnsteuer (StKl ${calc.steuer.klasse})`, value: calc.abzuege.lohnsteuer },
+                      ...(calc.abzuege.soli > 0 ? [{ label: 'Solidaritätszuschlag', value: calc.abzuege.soli }] : []),
+                      ...(calc.abzuege.kirchensteuer > 0 ? [{ label: 'Kirchensteuer', value: calc.abzuege.kirchensteuer }] : []),
+                      { label: 'Krankenversicherung', value: calc.abzuege.kv },
+                      { label: 'Pflegeversicherung', value: calc.abzuege.pv },
+                      { label: 'Rentenversicherung', value: calc.abzuege.rv },
+                      { label: 'Arbeitslosenversicherung', value: calc.abzuege.av },
+                    ]
+                ).map(({ label, value }) => (
                   <div key={label} className="flex justify-between items-center text-sm text-muted-foreground">
                     <span>{label}</span>
                     <span>− {fmtCurrency(value)}</span>
@@ -688,14 +716,15 @@ function WorkerDetailDialog({
                 ))}
                 <Separator />
                 <div className="flex justify-between items-center font-black text-lg">
-                  <span>Nettolohn</span>
-                  <span className="text-green-700">{fmtCurrency(payroll.netto)}</span>
+                  <span>Auszahlung</span>
+                  <span className="text-green-700">{fmtCurrency(calc.auszahlung)}</span>
                 </div>
-                <p className="text-[9px] text-muted-foreground/60 leading-relaxed pt-2">
-                  * Vereinfachte Simulation. Keine rechtsgültige Lohnabrechnung.
-                  SK {user.taxClass ?? 1} · {user.kinder ?? 0} Kinder · {user.bundesland ?? 'ST'} · KV-Zusatz {payroll.kvZusatzRate.toFixed(2)}%
+                <p className="text-[10px] text-muted-foreground leading-relaxed pt-2">
+                  {payslip?.status === 'FINAL' ? 'Abgeschlossene Abrechnung' : payslip?.status === 'DRAFT' ? 'Entwurf der Lohnabrechnung' : 'Vorschau – noch nicht in der Lohnabrechnung gespeichert'}
+                  {' '}· Abrechnungsmonat (Kalendermonat), Zeiten 21.–20. · Details und Abschluss unter „Lohnabrechnung“.
                 </p>
               </div>
+              )}
             </TabsContent>
           </Tabs>
         </div>

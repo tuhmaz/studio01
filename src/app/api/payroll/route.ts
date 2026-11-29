@@ -1,30 +1,52 @@
 /**
- * POST /api/payroll
- * Handles payroll settlement CRUD for Minijob workers.
+ * POST /api/payroll — Entgeltabrechnung
+ *
+ *  overview   { year, month }                 Monatsübersicht (gespeichert + Vorschau)
+ *  calculate  { year, month, employeeIds? }   Entwürfe (neu) berechnen
+ *  finalize   { ids }                         Entwürfe abschließen (unveränderlich)
+ *  correct    { id }                          Korrektur einer abgeschlossenen Abrechnung
+ *  discard    { id }                          Entwurf verwerfen
+ *  get        { id }                          eine Abrechnung (Beschäftigte: nur eigene, abgeschlossene)
+ *  preview    { employeeId, year, month }     abgeschlossen › Entwurf › Live-Berechnung
+ *  history    { employeeId }                  alle Abrechnungen eines Mitarbeiters
+ *  legacy     { employeeId? }                 alte Minijob-Aufteilungen (nur lesen)
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant, type Db } from '@/lib/db';
 import { getRequestSession, getRequestIp, getUserAgent } from '@/lib/request-context';
-import { hasPermission, isAdminLike, hasRole } from '@/lib/permissions';
+import { hasPermission } from '@/lib/permissions';
 import { writeAuditLog } from '@/lib/audit';
+import { assertWritable, BillingError } from '@/lib/billing/entitlement';
+import { PayrollYearUnsupportedError, supportedPayrollYears } from '@/lib/payroll/params';
+import {
+  PayrollError,
+  calcSummary,
+  calculateDrafts,
+  computeMonth,
+  finalizePayslips,
+  startCorrection,
+  summarize,
+  workWindow,
+  type PayslipRow,
+} from '@/lib/payroll/service';
 
 function err(msg: string, status = 400) {
   return NextResponse.json({ error: msg }, { status });
 }
 
-function canAccessEmployee(session: any, employeeId?: string | null) {
-  if (!employeeId) return false;
-  return isAdminLike(session) || hasRole(session, ['MANAGER', 'ACCOUNTANT']) || session.userId === employeeId;
+function period(body: any) {
+  const year = Number(body?.year);
+  const month = Number(body?.month);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+    throw new PayrollError('Ungültiger Abrechnungsmonat');
+  }
+  return { year, month };
 }
 
-async function ensureCompanyEmployee(db: Db, companyId: string, employeeId: string) {
-  const rows = await db`
-    SELECT id FROM users
-     WHERE id = ${employeeId}
-       AND company_id = ${companyId}
-     LIMIT 1
-  `;
-  return rows.length > 0;
+async function ensureEmployee(db: Db, companyId: string, employeeId: unknown) {
+  if (typeof employeeId !== 'string' || !employeeId) throw new PayrollError('employeeId fehlt');
+  const [row] = await db`SELECT id FROM users WHERE id::text = ${employeeId} AND company_id = ${companyId}`;
+  if (!row) throw new PayrollError('Mitarbeiter nicht gefunden', 404);
 }
 
 export async function POST(req: NextRequest) {
@@ -32,193 +54,174 @@ export async function POST(req: NextRequest) {
   if (!session) return err('Nicht authentifiziert', 401);
 
   let body: any;
-  try {
-    body = await req.json();
-  } catch {
-    return err('Ungultiger JSON-Body');
-  }
-  if (!body || typeof body !== 'object') return err('Ungultiger JSON-Body');
+  try { body = await req.json(); } catch { return err('Ungültiger JSON-Body'); }
+  if (!body || typeof body !== 'object') return err('Ungültiger JSON-Body');
   const { action } = body;
   const companyId = session.companyId;
+  const canView = hasPermission(session, 'payroll.view');
+  const audit = (actionName: string, entityId: string, newValue: unknown) => writeAuditLog({
+    session, action: actionName, entityType: 'payslips', entityId, newValue,
+    ipAddress: getRequestIp(req), userAgent: getUserAgent(req),
+  });
 
   try {
     return await withTenant(companyId, async db => {
       switch (action) {
-        case 'list': {
-          if (!hasPermission(session, 'payroll.view')) return err('Keine Berechtigung', 403);
-          const { periodStart } = body;
-          if (!periodStart) return err('periodStart required');
-
-          const rows = await db`
-            SELECT ps.*,
-                   u.name   AS employee_name,
-                   u.hourly_rate AS employee_hourly_rate,
-                   u.contract_type
-              FROM payroll_settlements ps
-              JOIN users u ON u.id = ps.employee_id
-             WHERE ps.company_id  = ${companyId}
-               AND ps.period_start = ${periodStart}
-             ORDER BY u.name
+        case 'overview': {
+          if (!canView) return err('Keine Berechtigung', 403);
+          const { year, month } = period(body);
+          const stored = await db`
+            SELECT * FROM payslips WHERE company_id = ${companyId} AND year = ${year} AND month = ${month}
+               AND status IN ('DRAFT', 'FINAL')
+          ` as unknown as PayslipRow[];
+          let previews: ReturnType<typeof computeMonth> extends Promise<infer T> ? T : never = [];
+          let unsupported: string | null = null;
+          try {
+            previews = await computeMonth(db, companyId, year, month);
+          } catch (e) {
+            if (!(e instanceof PayrollYearUnsupportedError)) throw e;
+            unsupported = e.message;
+          }
+          const byEmployee = new Map<string, { final?: PayslipRow; draft?: PayslipRow }>();
+          for (const r of stored) {
+            const k = String(r.employee_id);
+            const entry = byEmployee.get(k) ?? {};
+            if (r.status === 'FINAL') entry.final = r; else entry.draft = r;
+            byEmployee.set(k, entry);
+          }
+          const employees = previews.map(p => {
+            const s = byEmployee.get(p.employee.id) ?? {};
+            byEmployee.delete(p.employee.id);
+            const c = p.snapshot.calc;
+            return {
+              id: p.employee.id,
+              name: p.employee.name,
+              personalNr: p.employee.personalNr,
+              contractType: p.employee.contractType,
+              payType: p.employee.payType,
+              paymentMethod: p.employee.paymentMethod,
+              final: s.final ? summarize(s.final) : null,
+              draft: s.draft ? summarize(s.draft) : null,
+              preview: {
+                gross: c.gesamtbrutto, net: c.netto, payout: c.auszahlung, employerTotal: c.arbeitgeber.total,
+                ...calcSummary(c),
+              },
+            };
+          });
+          // Gespeicherte Abrechnungen von Personen, die heute nicht mehr in der Liste wären
+          for (const [id, s] of byEmployee) {
+            const any = s.final ?? s.draft!;
+            employees.push({
+              id, name: any.data.employee.name, personalNr: any.data.employee.personalNr,
+              contractType: any.data.employee.contractType, payType: any.data.employee.payType,
+              paymentMethod: any.data.employee.paymentMethod,
+              final: s.final ? summarize(s.final) : null, draft: s.draft ? summarize(s.draft) : null,
+              preview: null as any,
+            });
+          }
+          const [legacy] = await db`
+            SELECT count(*)::int AS n FROM payroll_settlements WHERE company_id = ${companyId}
           `;
-          return NextResponse.json({ data: rows });
+          return NextResponse.json({
+            data: {
+              year, month, workWindow: workWindow(year, month), employees, unsupported,
+              supportedYears: supportedPayrollYears(), legacyCount: legacy.n,
+            },
+          });
+        }
+
+        case 'calculate': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          const { year, month } = period(body);
+          const ids = Array.isArray(body.employeeIds) ? body.employeeIds.filter((x: unknown) => typeof x === 'string') : undefined;
+          const saved = await calculateDrafts(db, companyId, session.userId, year, month, ids);
+          await audit('payroll.calculate', `${year}-${month}`, { count: saved.length });
+          return NextResponse.json({ data: saved.map(summarize) });
+        }
+
+        case 'finalize': {
+          if (!hasPermission(session, 'payroll.settle')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          const ids = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === 'string') : [];
+          if (!ids.length) return err('Keine Abrechnungen ausgewählt');
+          const result = await finalizePayslips(db, companyId, session.userId, ids);
+          for (const f of result.finalized) {
+            await audit('payroll.finalize', f.id, { employeeId: f.employee_id, year: f.year, month: f.month, version: f.version, payout: f.payout });
+          }
+          return NextResponse.json({ data: { finalized: result.finalized.map(summarize), blocked: result.blocked } });
+        }
+
+        case 'correct': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          if (typeof body.id !== 'string') return err('id fehlt');
+          const row = await startCorrection(db, companyId, session.userId, body.id);
+          await audit('payroll.correct', row.id, { replaces: body.id, version: row.version });
+          return NextResponse.json({ data: summarize(row) });
+        }
+
+        case 'discard': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          if (typeof body.id !== 'string') return err('id fehlt');
+          const rows = await db`
+            DELETE FROM payslips WHERE company_id = ${companyId} AND id = ${body.id} AND status = 'DRAFT' RETURNING id
+          `;
+          if (!rows.length) return err('Entwurf nicht gefunden', 404);
+          await audit('payroll.discard', body.id, null);
+          return NextResponse.json({ data: null });
         }
 
         case 'get': {
-          const { employeeId, periodStart } = body;
-          if (!employeeId || !periodStart) return err('employeeId, periodStart required');
-          if (!canAccessEmployee(session, employeeId)) return err('Keine Berechtigung', 403);
-          if (!await ensureCompanyEmployee(db, companyId, employeeId)) return err('Mitarbeiter nicht gefunden', 404);
-
-          const rows = await db`
-            SELECT * FROM payroll_settlements
-             WHERE company_id   = ${companyId}
-               AND employee_id  = ${employeeId}
-               AND period_start = ${periodStart}
-             LIMIT 1
-          `;
-          return NextResponse.json({ data: rows[0] ?? null });
+          if (typeof body.id !== 'string') return err('id fehlt');
+          const [row] = await db`SELECT * FROM payslips WHERE company_id = ${companyId} AND id = ${body.id}` as unknown as PayslipRow[];
+          if (!row) return err('Abrechnung nicht gefunden', 404);
+          const own = String(row.employee_id) === session.userId;
+          if (!canView && !(own && row.status !== 'DRAFT')) return err('Keine Berechtigung', 403);
+          return NextResponse.json({ data: { ...summarize(row), snapshot: row.data } });
         }
 
-        case 'prev_rollover': {
-          const { employeeId, beforePeriodStart } = body;
-          if (!employeeId || !beforePeriodStart) return err('employeeId, beforePeriodStart required');
-          if (!canAccessEmployee(session, employeeId)) return err('Keine Berechtigung', 403);
-          if (!await ensureCompanyEmployee(db, companyId, employeeId)) return err('Mitarbeiter nicht gefunden', 404);
-
-          const rows = await db`
-            SELECT rollover_minutes, period_start, period_end
-              FROM payroll_settlements
-             WHERE company_id   = ${companyId}
-               AND employee_id  = ${employeeId}
-               AND period_start < ${beforePeriodStart}
-               AND status       = 'SETTLED'
-             ORDER BY period_start DESC
-             LIMIT 1
-          `;
-          return NextResponse.json({ data: rows[0] ?? null });
+        case 'preview': {
+          const { year, month } = period(body);
+          await ensureEmployee(db, companyId, body.employeeId);
+          const own = body.employeeId === session.userId;
+          if (!canView && !own) return err('Keine Berechtigung', 403);
+          const [row] = await db`
+            SELECT * FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+               AND year = ${year} AND month = ${month}
+               AND status IN (${canView ? 'DRAFT' : 'FINAL'}, 'FINAL')
+             ORDER BY (status = 'FINAL') DESC LIMIT 1
+          ` as unknown as PayslipRow[];
+          if (row) return NextResponse.json({ data: { ...summarize(row), snapshot: row.data } });
+          if (!canView) return err('Für diesen Monat liegt noch keine abgeschlossene Abrechnung vor.', 404);
+          const [p] = await computeMonth(db, companyId, year, month, [body.employeeId]);
+          if (!p) return err('In diesem Monat nicht beschäftigt.', 404);
+          return NextResponse.json({ data: { id: null, status: 'PREVIEW', snapshot: p.snapshot } });
         }
 
-        case 'upsert': {
-          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
-          const {
-            employeeId,
-            periodStart, periodEnd,
-            totalMinutes, prevRolloverMinutes, netMinutes,
-            minijobMinutes, cashMinutes, rolloverMinutes,
-            hourlyRate, cashHourlyRate, minijobLimitEur,
-            minijobAmount, cashAmount,
-            notes,
-          } = body;
-
-          if (!employeeId || !periodStart) return err('employeeId, periodStart required');
-          if (!await ensureCompanyEmployee(db, companyId, employeeId)) return err('Mitarbeiter nicht gefunden', 404);
-
+        case 'history': {
+          await ensureEmployee(db, companyId, body.employeeId);
+          const own = body.employeeId === session.userId;
+          if (!canView && !own) return err('Keine Berechtigung', 403);
           const rows = await db`
-            INSERT INTO payroll_settlements (
-              company_id, employee_id,
-              period_start, period_end,
-              total_minutes, prev_rollover_minutes, net_minutes,
-              minijob_minutes, cash_minutes, rollover_minutes,
-              hourly_rate, cash_hourly_rate, minijob_limit_eur,
-              minijob_amount, cash_amount,
-              status, notes
-            ) VALUES (
-              ${companyId}, ${employeeId},
-              ${periodStart}, ${periodEnd},
-              ${totalMinutes ?? 0}, ${prevRolloverMinutes ?? 0}, ${netMinutes ?? 0},
-              ${minijobMinutes ?? 0}, ${cashMinutes ?? 0}, ${rolloverMinutes ?? 0},
-              ${hourlyRate ?? 0}, ${cashHourlyRate ?? hourlyRate ?? 0}, ${minijobLimitEur ?? 603},
-              ${minijobAmount ?? 0}, ${cashAmount ?? 0},
-              'DRAFT', ${notes ?? null}
-            )
-            ON CONFLICT (company_id, employee_id, period_start)
-            DO UPDATE SET
-              period_end             = EXCLUDED.period_end,
-              total_minutes          = EXCLUDED.total_minutes,
-              prev_rollover_minutes  = EXCLUDED.prev_rollover_minutes,
-              net_minutes            = EXCLUDED.net_minutes,
-              minijob_minutes        = EXCLUDED.minijob_minutes,
-              cash_minutes           = EXCLUDED.cash_minutes,
-              rollover_minutes       = EXCLUDED.rollover_minutes,
-              hourly_rate            = EXCLUDED.hourly_rate,
-              cash_hourly_rate       = EXCLUDED.cash_hourly_rate,
-              minijob_limit_eur      = EXCLUDED.minijob_limit_eur,
-              minijob_amount         = EXCLUDED.minijob_amount,
-              cash_amount            = EXCLUDED.cash_amount,
-              notes                  = EXCLUDED.notes,
-              status                 = 'DRAFT',
-              settled_at             = NULL,
-              settled_by             = NULL,
-              updated_at             = now()
-            RETURNING *
-          `;
-          await writeAuditLog({
-            session,
-            action: 'payroll.upsert',
-            entityType: 'payroll_settlements',
-            entityId: rows[0]?.id ?? `${employeeId}:${periodStart}`,
-            newValue: rows[0] ?? null,
-            ipAddress: getRequestIp(req),
-            userAgent: getUserAgent(req),
-          });
-          return NextResponse.json({ data: rows[0] ?? null });
+            SELECT * FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+               ${canView ? db`` : db`AND status <> 'DRAFT'`}
+             ORDER BY year DESC, month DESC, version DESC
+          ` as unknown as PayslipRow[];
+          return NextResponse.json({ data: rows.map(r => ({ ...summarize(r), year: r.year, month: r.month })) });
         }
 
-        case 'settle': {
-          if (!hasPermission(session, 'payroll.settle')) return err('Keine Berechtigung', 403);
-          const { employeeId, periodStart } = body;
-          if (!employeeId || !periodStart) return err('employeeId, periodStart required');
-          if (!await ensureCompanyEmployee(db, companyId, employeeId)) return err('Mitarbeiter nicht gefunden', 404);
-
+        case 'legacy': {
+          if (!canView) return err('Keine Berechtigung', 403);
           const rows = await db`
-            UPDATE payroll_settlements
-               SET status     = 'SETTLED',
-                   settled_at = now(),
-                   settled_by = ${session.userId},
-                   updated_at = now()
-             WHERE company_id   = ${companyId}
-               AND employee_id  = ${employeeId}
-               AND period_start = ${periodStart}
-               AND status       = 'DRAFT'
-            RETURNING *
+            SELECT ps.*, u.name AS employee_name FROM payroll_settlements ps
+              JOIN users u ON u.id = ps.employee_id
+             WHERE ps.company_id = ${companyId}
+               ${typeof body.employeeId === 'string' ? db`AND ps.employee_id::text = ${body.employeeId}` : db``}
+             ORDER BY ps.period_start DESC, u.name
+             LIMIT 500
           `;
-          if (!rows.length) return err('Settlement not found or already settled', 404);
-          await writeAuditLog({
-            session,
-            action: 'payroll.settle',
-            entityType: 'payroll_settlements',
-            entityId: rows[0]?.id ?? `${employeeId}:${periodStart}`,
-            newValue: rows[0],
-            ipAddress: getRequestIp(req),
-            userAgent: getUserAgent(req),
-          });
-          return NextResponse.json({ data: rows[0] });
-        }
-
-        case 'delete': {
-          if (!hasPermission(session, 'payroll.settle')) return err('Keine Berechtigung', 403);
-          const { employeeId, periodStart } = body;
-          if (!employeeId || !periodStart) return err('employeeId, periodStart required');
-          if (!await ensureCompanyEmployee(db, companyId, employeeId)) return err('Mitarbeiter nicht gefunden', 404);
-
-          const rows = await db`
-            DELETE FROM payroll_settlements
-             WHERE company_id   = ${companyId}
-               AND employee_id  = ${employeeId}
-               AND period_start = ${periodStart}
-               AND status       = 'DRAFT'
-             RETURNING *
-          `;
-          await writeAuditLog({
-            session,
-            action: 'payroll.delete',
-            entityType: 'payroll_settlements',
-            entityId: rows[0]?.id ?? `${employeeId}:${periodStart}`,
-            oldValue: rows[0] ?? null,
-            ipAddress: getRequestIp(req),
-            userAgent: getUserAgent(req),
-          });
-          return NextResponse.json({ data: null });
+          return NextResponse.json({ data: rows });
         }
 
         default:
@@ -226,7 +229,10 @@ export async function POST(req: NextRequest) {
       }
     });
   } catch (e: any) {
-    console.error('[api/payroll]', e.message);
+    if (e instanceof PayrollError) return err(e.message, e.status);
+    if (e instanceof PayrollYearUnsupportedError) return err(e.message, 409);
+    if (e instanceof BillingError) return err(e.message, e.status);
+    console.error('[api/payroll]', e?.message);
     return NextResponse.json({ error: 'Serverfehler' }, { status: 500 });
   }
 }

@@ -116,7 +116,8 @@ export async function assertNoEmployeeHistory(db: Db, companyId: string, userIds
     SELECT
       (SELECT count(*) FROM time_entries WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[]))::int AS times,
       (SELECT count(*) FROM work_log_entries WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[]))::int AS notes,
-      (SELECT count(*) FROM payroll_settlements WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[]))::int AS payroll,
+      ((SELECT count(*) FROM payroll_settlements WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[]))
+       + (SELECT count(*) FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[])))::int AS payroll,
       (SELECT count(*) FROM service_checks WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[]))::int AS checks,
       (SELECT count(*) FROM winter_service_logs WHERE company_id = ${companyId} AND employee_id::text = ANY(${ids}::text[]))::int AS winter
   `;

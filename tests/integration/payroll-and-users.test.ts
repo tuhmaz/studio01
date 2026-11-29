@@ -1,8 +1,7 @@
 /**
- * Tenant isolation and authorization for /api/payroll and /api/provision-user.
+ * Tenant isolation and authorization for /api/provision-user (Abrechnung: payroll.test.ts).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { POST as payroll } from '@/app/api/payroll/route';
 import { POST as provisionUser } from '@/app/api/provision-user/route';
 import { call, seed, sql, tokenFor, type Fixtures } from './helpers';
 
@@ -10,62 +9,6 @@ let fx: Fixtures;
 
 beforeEach(async () => {
   fx = await seed();
-});
-
-const period = '2026-10-21';
-
-describe('/api/payroll', () => {
-  it('lists only the caller\'s company', async () => {
-    const res = await call(payroll, '/api/payroll', await tokenFor(fx.a, 'ADMIN'), { action: 'list', periodStart: period });
-    expect(res.status).toBe(200);
-    expect(res.json.data).toHaveLength(1);
-    expect(res.json.data[0].company_id).toBe(fx.a.id);
-  });
-
-  it.each(['get', 'prev_rollover', 'upsert', 'settle', 'delete'])(
-    'refuses %s for an employee of another company',
-    async action => {
-      const before = await sql`SELECT * FROM payroll_settlements WHERE company_id = ${fx.b.id}`;
-      const res = await call(payroll, '/api/payroll', await tokenFor(fx.a, 'ADMIN'), {
-        action,
-        employeeId: fx.b.users.WORKER.id,
-        periodStart: period,
-        beforePeriodStart: '2027-01-01',
-        periodEnd: '2026-11-20',
-        totalMinutes: 1,
-      });
-      expect(res.status).toBe(404);
-      const after = await sql`SELECT * FROM payroll_settlements WHERE company_id = ${fx.b.id}`;
-      expect(JSON.stringify(after)).toBe(JSON.stringify(before));
-    },
-  );
-
-  it('lets a worker read only their own settlement', async () => {
-    const token = await tokenFor(fx.a, 'WORKER');
-    const own = await call(payroll, '/api/payroll', token, { action: 'get', employeeId: fx.a.users.WORKER.id, periodStart: period });
-    expect(own.status).toBe(200);
-    const colleague = await call(payroll, '/api/payroll', token, { action: 'get', employeeId: fx.a.worker2.id, periodStart: period });
-    expect(colleague.status).toBe(403);
-    const list = await call(payroll, '/api/payroll', token, { action: 'list', periodStart: period });
-    expect(list.status).toBe(403);
-  });
-
-  it('allows settling only with payroll.settle', async () => {
-    const res = await call(payroll, '/api/payroll', await tokenFor(fx.a, 'ACCOUNTANT'), {
-      action: 'settle', employeeId: fx.a.users.WORKER.id, periodStart: period,
-    });
-    expect(res.status).toBe(403);
-  });
-
-  it('rejects a malformed body with 400 instead of crashing', async () => {
-    const req = new (await import('next/server')).NextRequest('http://localhost/api/payroll', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${await tokenFor(fx.a, 'ADMIN')}` },
-      body: 'not json',
-    });
-    const res = await payroll(req);
-    expect(res.status).toBe(400);
-  });
 });
 
 describe('/api/provision-user', () => {

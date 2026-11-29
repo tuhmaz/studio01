@@ -1,1148 +1,407 @@
 "use client";
 
-import { isEmployedDuring } from '@/lib/employment';
+/**
+ * Lohnabrechnung: alle Beschäftigungsarten (Vollzeit, Teilzeit, Midijob,
+ * Minijob) je Kalendermonat – berechnen, prüfen, abschließen, Lohnzettel,
+ * Lohnjournal für den Steuerberater und SEPA-Überweisung.
+ */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Shell } from '@/components/layout/Shell';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Separator } from '@/components/ui/separator';
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/ui/table';
-import {
-  Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter,
-} from '@/components/ui/dialog';
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import {
-  Wallet, Users, Banknote, RotateCcw, CheckCircle2, Clock,
-  Loader2, AlertCircle, Info, History, Edit2, Trash2,
+  AlertTriangle, Archive, Calculator, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet,
+  FileText, Info, Landmark, Loader2, Lock, Scale, Users, Wallet, XCircle,
 } from 'lucide-react';
+import { Shell } from '@/components/layout/Shell';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAuth } from '@/db/provider';
 import { useToast } from '@/hooks/use-toast';
+import { useCompanyBranding } from '@/hooks/use-company';
+import { hasPermission } from '@/lib/permissions';
+import { PdfPreviewDialog } from '@/components/reports/PdfPreviewDialog';
+import { buildPayslipPdf, type PayslipPdf } from '@/lib/payroll/payslip-pdf';
+import { PayslipDetailDialog } from '@/components/payroll/PayslipDetailDialog';
+import { ContributionSummary } from '@/components/payroll/ContributionSummary';
+import {
+  CONTRACT_LABEL, MONTHS, api, current, dmy, eur, fmtHours,
+  type Overview, type OverviewEmployee, type PayslipDetail,
+} from '@/components/payroll/types';
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+type Group = 'ALL' | 'REGULAR' | 'MIDIJOB' | 'MINIJOB';
 
-const MINIJOB_LIMIT_EUR = 603; // Minijob-Grenze ab 01.01.2026
-const MONTH_NAMES = [
-  'Januar','Februar','März','April','Mai','Juni',
-  'Juli','August','September','Oktober','November','Dezember',
-];
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-interface WorkerStats {
-  id: string;
-  name: string;
-  hourlyRate: number;
-  contractType: string;
-  totalMinutes: number;          // aus reports-Logik
-  prevRolloverMinutes: number;   // aus letztem Settlement
-  netMinutes: number;            // total + prev
-  // Settlement (falls schon gespeichert)
-  settlement?: Settlement | null;
+function berlinYearMonth() {
+  const [y, m] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit' })
+    .format(new Date()).split('-').map(Number);
+  return { year: y, month: m };
 }
 
-interface Settlement {
-  id: string;
-  employeeId: string;
-  periodStart: string;
-  periodEnd: string;
-  totalMinutes: number;
-  prevRolloverMinutes: number;
-  netMinutes: number;
-  minijobMinutes: number;
-  cashMinutes: number;
-  rolloverMinutes: number;
-  hourlyRate: number;
-  cashHourlyRate: number;
-  minijobLimitEur: number;
-  minijobAmount: number;
-  cashAmount: number;
-  status: 'DRAFT' | 'SETTLED';
-  notes: string | null;
-  settledAt: string | null;
-  employeeName?: string;
+function groupOf(e: OverviewEmployee): Exclude<Group, 'ALL'> {
+  if (e.contractType === 'MINIJOB') return 'MINIJOB';
+  if (e.contractType === 'MIDIJOB' || current(e).figures?.category === 'UEBERGANG') return 'MIDIJOB';
+  return 'REGULAR';
 }
 
-interface TimeEntryRow {
-  employee_id: string;
-  actual_work_minutes: number | null;
-  travel_bonus_minutes: number | null;
-  clock_in_datetime: string;
-  status: string;
-  job_site_id: string | null;
+function StatusBadge({ e }: { e: OverviewEmployee }) {
+  if (e.draft && e.final) return <Badge className="bg-amber-500 hover:bg-amber-500">Korrektur V{e.draft.version}</Badge>;
+  if (e.draft) return <Badge className="bg-amber-500 hover:bg-amber-500">Entwurf</Badge>;
+  if (e.final) return <Badge className="bg-emerald-600 hover:bg-emerald-600"><Lock className="w-3 h-3 mr-1" />Abgeschlossen{e.final.version > 1 ? ` V${e.final.version}` : ''}</Badge>;
+  return <Badge variant="outline">Offen</Badge>;
 }
 
-interface UserRow {
-  id: string;
-  name: string;
-  hourly_rate: number;
-  contract_type: string;
-  company_id: string;
+function WarningIcon({ e }: { e: OverviewEmployee }) {
+  const w = current(e).figures?.warnings ?? [];
+  const errors = w.filter(x => x.level === 'error').length;
+  const warns = w.filter(x => x.level === 'warn').length;
+  if (errors) return <span className="inline-flex items-center gap-1 text-red-700 text-xs font-bold" title={w.filter(x => x.level === 'error').map(x => x.text).join('\n')}><XCircle className="w-4 h-4" />{errors}</span>;
+  if (warns) return <span className="inline-flex items-center gap-1 text-amber-700 text-xs font-bold" title={w.filter(x => x.level === 'warn').map(x => x.text).join('\n')}><AlertTriangle className="w-4 h-4" />{warns}</span>;
+  return <CheckCircle2 className="w-4 h-4 text-emerald-600" />;
 }
-
-interface SiteRow {
-  id: string;
-  is_remote: boolean;
-  distance_from_hq: number | null;
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function fmtMin(min: number): string {
-  if (min === 0) return '0h 0m';
-  const neg = min < 0;
-  const abs = Math.abs(min);
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  return `${neg ? '-' : ''}${h}h${m > 0 ? ` ${m}m` : ''}`;
-}
-
-function fmtEur(n: number): string {
-  return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(n);
-}
-
-function getPeriod(month: number, year: number) {
-  const prevM  = month === 0 ? 11 : month - 1;
-  const prevY  = month === 0 ? year - 1 : year;
-  const startDate = `${prevY}-${String(prevM + 1).padStart(2, '0')}-21`;
-  const endDate   = `${year}-${String(month + 1).padStart(2, '0')}-20`;
-  const label = `21. ${MONTH_NAMES[prevM]} – 20. ${MONTH_NAMES[month]} ${year}`;
-  return { startDate, endDate, label, month, year };
-}
-
-function minutesToEur(minutes: number, hourlyRate: number): number {
-  return Math.round((minutes / 60) * hourlyRate * 100) / 100;
-}
-
-function calcMinijobMax(hourlyRate: number, limitEur: number): number {
-  if (hourlyRate <= 0) return 0;
-  return Math.floor((limitEur / hourlyRate) * 60); // in minutes
-}
-
-// ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function PayrollPage() {
   const { userProfile } = useAuth();
   const { toast } = useToast();
+  const branding = useCompanyBranding();
+  const session = userProfile ? ({ role: userProfile.role } as any) : null;
+  const canManage = hasPermission(session, 'payroll.manage');
+  const canSettle = hasPermission(session, 'payroll.settle');
 
-  const now = new Date();
-  const [selMonth, setSelMonth] = useState(now.getMonth());
-  const [selYear,  setSelYear]  = useState(now.getFullYear());
-  const period = useMemo(() => getPeriod(selMonth, selYear), [selMonth, selYear]);
+  const [{ year, month }, setPeriod] = useState(berlinYearMonth);
+  const [data, setData] = useState<Overview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [group, setGroup] = useState<Group>('ALL');
+  const [selected, setSelected] = useState<OverviewEmployee | null>(null);
+  const [pdf, setPdf] = useState<{ open: boolean; pdf: PayslipPdf | null; title: string; error?: string | null }>({ open: false, pdf: null, title: '' });
+  const [legacy, setLegacy] = useState<any[] | null>(null);
 
-  const [workers,     setWorkers]     = useState<WorkerStats[]>([]);
-  const [settlements, setSettlements] = useState<Map<string, Settlement>>(new Map());
-  const [loading,     setLoading]     = useState(true);
-  const [saving,      setSaving]      = useState<string | null>(null); // employeeId being saved
-
-  const [editWorker,  setEditWorker]  = useState<WorkerStats | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyData, setHistoryData] = useState<Settlement[]>([]);
-  const [historyEmployee, setHistoryEmployee] = useState<WorkerStats | null>(null);
-  // For editing a historical (past-period) settlement from within Verlauf
-  const [historyEditSettlement, setHistoryEditSettlement] = useState<Settlement | null>(null);
-
-  // ── Load ──────────────────────────────────────────────────────────────────
   const load = useCallback(async () => {
     if (!userProfile) return;
     setLoading(true);
     try {
-      const companyId = userProfile.companyId;
-
-      // 1. Load all workers (WORKER + LEADER)
-      const usersRes = await fetch('/api/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'query', table: 'users',
-          filters: { company_id: companyId },
-        }),
-      }).then(r => r.json());
-      // Only MINIJOB workers — VOLLZEIT/MIDIJOB/TEILZEIT are NOT managed here
-      // Nur wer im Abrechnungszeitraum (teilweise) beschäftigt war – Ausgeschiedene
-      // erscheinen also noch im Monat ihres Austritts, danach nicht mehr.
-      const allUsers: UserRow[] = (usersRes.data ?? []).filter(
-        (u: any) => (u.role === 'WORKER' || u.role === 'LEADER') && u.contract_type === 'MINIJOB'
-          && isEmployedDuring(u, period.startDate, period.endDate)
-      );
-
-      // 2. Load time entries for the period
-      const entriesRes = await fetch('/api/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'query_range', table: 'time_entries',
-          filters: { company_id: companyId },
-          rangeFilters: [
-            { column: 'clock_in_datetime', gte: `${period.startDate}T00:00:00`, lte: `${period.endDate}T23:59:59` },
-          ],
-          select: 'employee_id,actual_work_minutes,travel_bonus_minutes,clock_in_datetime,status,job_site_id',
-        }),
-      }).then(r => r.json());
-      const entries: TimeEntryRow[] = (entriesRes.data ?? []).filter(
-        (e: any) => e.status === 'SUBMITTED' || e.status === 'APPROVED'
-      );
-
-      // 3. Load job sites for travel bonus calc
-      const sitesRes = await fetch('/api/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'query', table: 'job_sites',
-          filters: { company_id: companyId },
-          select: 'id,is_remote,distance_from_hq',
-        }),
-      }).then(r => r.json());
-      const siteMap = new Map<string, SiteRow>();
-      (sitesRes.data ?? []).forEach((s: SiteRow) => siteMap.set(s.id, s));
-
-      // 4. Compute work minutes per employee (with travel bonus cap)
-      const minutesByEmployee = new Map<string, number>();
-      const bonusByEmployeeDay = new Map<string, Map<string, number>>();
-
-      entries.forEach(e => {
-        if (!e.employee_id) return;
-        const workMin = e.actual_work_minutes ?? 0;
-        minutesByEmployee.set(e.employee_id, (minutesByEmployee.get(e.employee_id) ?? 0) + workMin);
-
-        // Travel bonus per day
-        const stored = e.travel_bonus_minutes ?? 0;
-        const site   = e.job_site_id ? siteMap.get(e.job_site_id) : null;
-        const isFar  = stored !== 0 ? true :
-          ((site?.is_remote ?? false) || Number(site?.distance_from_hq ?? 0) >= 95);
-        if (!isFar) return;
-        const day = e.clock_in_datetime.split('T')[0];
-        if (!bonusByEmployeeDay.has(e.employee_id)) bonusByEmployeeDay.set(e.employee_id, new Map());
-        const dayMap = bonusByEmployeeDay.get(e.employee_id)!;
-        const prev   = dayMap.get(day) ?? 0;
-        dayMap.set(day, Math.max(-60, prev + (stored !== 0 ? stored : -60)));
-      });
-
-      // 5. Load existing settlements for this period
-      const settlementsRes = await fetch('/api/payroll', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'list', companyId, periodStart: period.startDate }),
-      }).then(r => r.json());
-      const settledMap = new Map<string, Settlement>();
-      (settlementsRes.data ?? []).forEach((row: any) => {
-        settledMap.set(row.employee_id, rowToSettlement(row));
-      });
-
-      // 6. Load previous rollovers for each worker
-      const prevRollovers = await Promise.all(
-        allUsers.map(u =>
-          fetch('/api/payroll', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'prev_rollover',
-              companyId,
-              employeeId: u.id,
-              beforePeriodStart: period.startDate,
-            }),
-          }).then(r => r.json()).then(d => ({ id: u.id, rollover: d.data?.rollover_minutes ?? 0 }))
-        )
-      );
-      const prevRolloverMap = new Map(prevRollovers.map(r => [r.id, r.rollover]));
-
-      // 7. Build WorkerStats
-      const stats: WorkerStats[] = allUsers.map(u => {
-        const totalWork   = minutesByEmployee.get(u.id) ?? 0;
-        // Sum per-day capped travel bonus for this employee (negative = deduction)
-        const dayBonuses  = bonusByEmployeeDay.get(u.id);
-        const travelBonus = dayBonuses
-          ? Array.from(dayBonuses.values()).reduce((s, v) => s + v, 0)
-          : 0;
-        // Vergütete Zeit = Reine Arbeitszeit + Fahrtabzug (consistent with Berichte)
-        const totalMin   = totalWork + travelBonus;
-        const prevRoll   = prevRolloverMap.get(u.id) ?? 0;
-        const net        = totalMin + prevRoll;
-        return {
-          id: u.id,
-          name: u.name,
-          hourlyRate: u.hourly_rate ?? 13,
-          contractType: u.contract_type ?? 'MINIJOB',
-          totalMinutes: totalMin,
-          prevRolloverMinutes: prevRoll,
-          netMinutes: net,
-          settlement: settledMap.get(u.id) ?? null,
-        };
-      }).filter(w => w.totalMinutes > 0 || w.prevRolloverMinutes > 0 || w.settlement);
-
-      setWorkers(stats);
-      setSettlements(settledMap);
+      const next = await api<Overview>({ action: 'overview', year, month });
+      setData(next);
+      // geöffnetes Detail mit frischen Daten weiterführen
+      setSelected(sel => (sel ? next.employees.find(e => e.id === sel.id) ?? null : null));
     } catch (e: any) {
-      toast({ variant: 'destructive', title: 'Fehler', description: e.message });
+      toast({ variant: 'destructive', title: 'Fehler beim Laden', description: e.message });
     } finally {
       setLoading(false);
     }
-  }, [userProfile, period, toast]);
+  }, [userProfile, year, month, toast]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setLegacy(null); }, [year, month]);
 
-  // ── Save (upsert) ─────────────────────────────────────────────────────────
-  const handleSave = async (w: WorkerStats, draft: DraftValues) => {
-    if (!userProfile) return;
-    setSaving(w.id);
+  const shift = (d: number) => setPeriod(p => {
+    const idx = p.year * 12 + (p.month - 1) + d;
+    return { year: Math.floor(idx / 12), month: (idx % 12) + 1 };
+  });
+
+  const employees = useMemo(() => data?.employees ?? [], [data]);
+  const visible = group === 'ALL' ? employees : employees.filter(e => groupOf(e) === group);
+  const counts = useMemo(() => ({
+    ALL: employees.length,
+    REGULAR: employees.filter(e => groupOf(e) === 'REGULAR').length,
+    MIDIJOB: employees.filter(e => groupOf(e) === 'MIDIJOB').length,
+    MINIJOB: employees.filter(e => groupOf(e) === 'MINIJOB').length,
+  }), [employees]);
+
+  const totals = useMemo(() => {
+    let gross = 0, payout = 0, cost = 0, finals = 0, drafts = 0, blocked = 0;
+    for (const e of employees) {
+      const { figures, state } = current(e);
+      if (!figures) continue;
+      gross += figures.gross; payout += figures.payout; cost += figures.gross + figures.employerTotal + figures.pkvZuschuss;
+      if (state === 'FINAL') finals++;
+      if (state === 'DRAFT') drafts++;
+      if (figures.warnings.some(w => ['rate_missing', 'salary_missing', 'kk_missing', 'below_min_wage'].includes(w.code))) blocked++;
+    }
+    return { gross, payout, cost, finals, drafts, blocked };
+  }, [employees]);
+
+  const calculateAll = async () => {
+    setBusy('calc');
     try {
-      const minijobAmount = minutesToEur(draft.minijobMinutes, w.hourlyRate);
-      const cashAmount    = minutesToEur(draft.cashMinutes, draft.cashHourlyRate);
-      const res = await fetch('/api/payroll', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'upsert',
-          companyId:            userProfile.companyId,
-          employeeId:           w.id,
-          periodStart:          period.startDate,
-          periodEnd:            period.endDate,
-          totalMinutes:         w.totalMinutes,
-          prevRolloverMinutes:  w.prevRolloverMinutes,
-          netMinutes:           w.netMinutes,
-          minijobMinutes:       draft.minijobMinutes,
-          cashMinutes:          draft.cashMinutes,
-          rolloverMinutes:      draft.rolloverMinutes,
-          hourlyRate:           w.hourlyRate,
-          cashHourlyRate:       draft.cashHourlyRate,
-          minijobLimitEur:      MINIJOB_LIMIT_EUR,
-          minijobAmount,
-          cashAmount,
-          notes:                draft.notes,
-        }),
-      }).then(r => r.json());
-      if (res.error) throw new Error(res.error);
-      toast({ title: 'Gespeichert', description: `Abrechnung für ${w.name} wurde gespeichert.` });
-      setEditWorker(null);
+      const saved = await api<any[]>({ action: 'calculate', year, month });
+      toast({ title: 'Berechnet', description: saved.length ? `${saved.length} Entwürfe gespeichert.` : 'Alle Abrechnungen sind bereits abgeschlossen.' });
       await load();
     } catch (e: any) {
-      toast({ variant: 'destructive', title: 'Fehler', description: e.message });
-    } finally {
-      setSaving(null);
-    }
+      toast({ variant: 'destructive', title: 'Nicht berechnet', description: e.message });
+    } finally { setBusy(null); }
   };
 
-  // ── Settle ────────────────────────────────────────────────────────────────
-  const handleSettle = async (w: WorkerStats) => {
-    if (!userProfile) return;
-    setSaving(w.id);
+  const finalizeAll = async () => {
+    const ids = employees.map(e => e.draft?.id).filter(Boolean) as string[];
+    if (!ids.length) return;
+    if (!window.confirm(`${ids.length} Abrechnung(en) abschließen? Abgeschlossene Abrechnungen sind unveränderlich; Änderungen danach nur per Korrektur.`)) return;
+    setBusy('final');
     try {
-      const res = await fetch('/api/payroll', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'settle',
-          companyId:   userProfile.companyId,
-          employeeId:  w.id,
-          periodStart: period.startDate,
-        }),
-      }).then(r => r.json());
-      if (res.error) throw new Error(res.error);
-      toast({ title: 'Abgerechnet', description: `${w.name} wurde abgerechnet und gesperrt.` });
-      await load();
-    } catch (e: any) {
-      toast({ variant: 'destructive', title: 'Fehler', description: e.message });
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  // ── Delete draft ──────────────────────────────────────────────────────────
-  const handleDelete = async (w: WorkerStats) => {
-    if (!userProfile) return;
-    setSaving(w.id);
-    try {
-      await fetch('/api/payroll', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'delete',
-          companyId:   userProfile.companyId,
-          employeeId:  w.id,
-          periodStart: period.startDate,
-        }),
+      const r = await api<{ finalized: any[]; blocked: { name: string; reasons: string[] }[] }>({ action: 'finalize', ids });
+      toast({
+        title: `${r.finalized.length} abgeschlossen`,
+        description: r.blocked.length ? `Nicht abgeschlossen: ${r.blocked.map(b => `${b.name} (${b.reasons[0]})`).join('; ')}` : undefined,
+        variant: r.blocked.length ? 'destructive' : undefined,
       });
       await load();
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  // ── Save a historical (past-period) draft edit ────────────────────────────
-  const handleHistorySave = async (s: Settlement, draft: DraftValues) => {
-    if (!userProfile || !historyEmployee) return;
-    setSaving(historyEmployee.id);
-    try {
-      const minijobAmount = minutesToEur(draft.minijobMinutes, s.hourlyRate);
-      const cashAmount    = minutesToEur(draft.cashMinutes, draft.cashHourlyRate);
-      const res = await fetch('/api/payroll', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'upsert',
-          companyId:           userProfile.companyId,
-          employeeId:          s.employeeId,
-          periodStart:         s.periodStart,
-          periodEnd:           s.periodEnd,
-          totalMinutes:        s.totalMinutes,
-          prevRolloverMinutes: s.prevRolloverMinutes,
-          netMinutes:          s.netMinutes,
-          minijobMinutes:      draft.minijobMinutes,
-          cashMinutes:         draft.cashMinutes,
-          rolloverMinutes:     draft.rolloverMinutes,
-          hourlyRate:          s.hourlyRate,
-          cashHourlyRate:      draft.cashHourlyRate,
-          minijobLimitEur:     s.minijobLimitEur,
-          minijobAmount,
-          cashAmount,
-          notes:               draft.notes,
-        }),
-      }).then(r => r.json());
-      if (res.error) throw new Error(res.error);
-      toast({ title: 'Korrigiert', description: 'Abrechnung wurde aktualisiert.' });
-      setHistoryEditSettlement(null);
-      // Reload history list
-      const reloaded = await fetch('/api/data', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'query', table: 'payroll_settlements',
-          filters: { company_id: userProfile.companyId, employee_id: s.employeeId },
-          orderBy: { column: 'period_start', ascending: false },
-        }),
-      }).then(r => r.json());
-      setHistoryData((reloaded.data ?? []).map(rowToSettlement));
-      await load();
     } catch (e: any) {
       toast({ variant: 'destructive', title: 'Fehler', description: e.message });
-    } finally {
-      setSaving(null);
+    } finally { setBusy(null); }
+  };
+
+  const download = async (kind: 'journal' | 'sepa') => {
+    setBusy(kind);
+    try {
+      const res = await fetch(`/api/payroll/export?kind=${kind}&year=${year}&month=${month}`);
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? 'Export fehlgeschlagen');
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `${kind}.dat`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Export nicht möglich', description: e.message });
+    } finally { setBusy(null); }
+  };
+
+  const showPdf = (detail: PayslipDetail) => {
+    const title = `Lohnzettel ${detail.snapshot.employee.name} – ${MONTHS[month - 1]} ${year}`;
+    try {
+      setPdf({
+        open: true, title,
+        pdf: buildPayslipPdf(detail.snapshot, {
+          status: detail.status, version: detail.version, finalizedAt: detail.finalizedAt, logoData: branding.branding?.logoData,
+        }),
+      });
+    } catch (e: any) {
+      setPdf({ open: true, title, pdf: null, error: e.message });
     }
   };
 
-  // ── Load history ──────────────────────────────────────────────────────────
-  const openHistory = async (w: WorkerStats) => {
-    if (!userProfile) return;
-    setHistoryEmployee(w);
-    setHistoryOpen(true);
-    const res = await fetch('/api/data', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'query', table: 'payroll_settlements',
-        filters: { company_id: userProfile.companyId, employee_id: w.id },
-        orderBy: { column: 'period_start', ascending: false },
-      }),
-    }).then(r => r.json());
-    setHistoryData((res.data ?? []).map(rowToSettlement));
+  const loadLegacy = async () => {
+    try { setLegacy(await api<any[]>({ action: 'legacy' })); }
+    catch (e: any) { toast({ variant: 'destructive', title: 'Archiv nicht geladen', description: e.message }); }
   };
 
-  // ── Summary totals ────────────────────────────────────────────────────────
-  const totals = useMemo(() => {
-    let totalH = 0, minijobH = 0, cashH = 0, rollH = 0, minijobEur = 0, cashEur = 0;
-    workers.forEach(w => {
-      const s = settlements.get(w.id);
-      totalH    += w.netMinutes;
-      if (s) {
-        minijobH   += s.minijobMinutes;
-        cashH      += s.cashMinutes;
-        rollH      += s.rolloverMinutes;
-        minijobEur += s.minijobAmount;
-        cashEur    += s.cashAmount;
-      }
-    });
-    return { totalH, minijobH, cashH, rollH, minijobEur, cashEur };
-  }, [workers, settlements]);
-
-  if (!userProfile) return null;
+  const draftsCount = employees.filter(e => e.draft).length;
 
   return (
-    <Shell userRole={userProfile.role} userName={userProfile.name}>
+    <Shell userRole={userProfile?.role ?? 'ACCOUNTANT'} userName={userProfile?.name ?? ''}>
       <div className="space-y-6">
-
-        {/* ── Header ── */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {/* Kopf */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-black text-primary flex items-center gap-2">
-              <Wallet className="w-6 h-6" /> Lohnabrechnung
-            </h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Minijob-Verwaltung · Barzahlung · Stundenübertrag
+            <h1 className="text-4xl font-black tracking-tight text-primary uppercase flex items-center gap-3"><Wallet className="w-9 h-9" />Lohnabrechnung</h1>
+            <p className="text-muted-foreground font-medium mt-1">
+              Entgeltabrechnung für Vollzeit, Teilzeit, Midijob und Minijob · Lohnsteuer nach amtlichem PAP
             </p>
           </div>
-          <PeriodSelector
-            month={selMonth} year={selYear}
-            onChange={(m, y) => { setSelMonth(m); setSelYear(y); }}
-          />
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="icon" className="h-11 w-11 rounded-xl" onClick={() => shift(-1)} aria-label="Vormonat"><ChevronLeft className="w-5 h-5" /></Button>
+            <div className="h-11 min-w-[180px] rounded-xl border bg-white px-4 flex flex-col justify-center text-center">
+              <span className="font-black leading-tight">{MONTHS[month - 1]} {year}</span>
+              {data && <span className="text-[11px] text-muted-foreground leading-tight">Zeiten {dmy(data.workWindow.from)} – {dmy(data.workWindow.to)}</span>}
+            </div>
+            <Button variant="outline" size="icon" className="h-11 w-11 rounded-xl" onClick={() => shift(1)} aria-label="Folgemonat"><ChevronRight className="w-5 h-5" /></Button>
+          </div>
         </div>
 
-        {/* ── Period label ── */}
-        <div className="bg-primary/5 border border-primary/15 rounded-xl px-4 py-2.5 flex items-center gap-2">
-          <Info className="w-4 h-4 text-primary shrink-0" />
-          <span className="text-sm font-semibold text-primary">{period.label}</span>
-        </div>
+        {data?.unsupported && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 flex gap-3">
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div><p className="font-bold">Für {year} noch keine amtlichen Rechenwerte</p><p className="text-sm">{data.unsupported}</p></div>
+          </div>
+        )}
 
-        {/* ── Summary cards ── */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {/* Kennzahlen */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {[
-            { label: 'Gesamtstunden',  value: fmtMin(totals.totalH),   icon: Clock,     color: 'text-primary'  },
-            { label: 'Minijob (Bank)', value: fmtEur(totals.minijobEur), icon: Banknote, color: 'text-blue-600' },
-            { label: 'Bar',            value: fmtEur(totals.cashEur),   icon: Wallet,    color: 'text-green-600'},
-            { label: 'Übertrag',       value: fmtMin(totals.rollH),     icon: RotateCcw, color: 'text-amber-600'},
-          ].map(c => (
-            <Card key={c.label} className="rounded-2xl shadow-sm">
-              <CardContent className="p-4 flex items-center gap-3">
-                <div className={`p-2 rounded-xl bg-muted ${c.color}`}>
-                  <c.icon className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wide">{c.label}</p>
-                  <p className={`text-lg font-black ${c.color}`}>{c.value}</p>
-                </div>
+            { label: 'Beschäftigte', value: String(employees.length), icon: Users },
+            { label: 'Gesamtbrutto', value: eur(totals.gross), icon: Calculator },
+            { label: 'Auszahlung', value: eur(totals.payout), icon: Wallet },
+            { label: 'Personalkosten', value: eur(totals.cost), icon: Scale },
+            { label: 'Abgeschlossen', value: `${totals.finals} / ${employees.length}`, icon: Lock },
+          ].map(k => (
+            <Card key={k.label} className="rounded-2xl border-none shadow-md">
+              <CardContent className="p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-1.5"><k.icon className="w-3.5 h-3.5" />{k.label}</p>
+                <p className="text-xl font-black mt-1 tabular-nums">{k.value}</p>
               </CardContent>
             </Card>
           ))}
         </div>
 
-        {/* ── Workers table ── */}
-        <Card className="rounded-2xl shadow-sm overflow-hidden">
-          <CardContent className="p-0">
-            {loading ? (
-              <div className="flex justify-center py-16">
-                <Loader2 className="w-8 h-8 animate-spin text-primary" />
-              </div>
-            ) : workers.length === 0 ? (
-              <div className="flex flex-col items-center py-16 gap-2">
-                <Users className="w-12 h-12 text-muted-foreground/30" />
-                <p className="text-muted-foreground font-semibold">Keine Einträge für diesen Zeitraum</p>
-              </div>
-            ) : (
+        {/* Aktionen */}
+        <div className="flex flex-wrap gap-2">
+          {canManage && (
+            <Button className="rounded-xl font-bold gap-2" onClick={calculateAll} disabled={!!busy || !!data?.unsupported}>
+              {busy === 'calc' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Calculator className="w-4 h-4" />} Monat berechnen
+            </Button>
+          )}
+          {canSettle && (
+            <Button className="rounded-xl font-bold gap-2 bg-emerald-600 hover:bg-emerald-700" onClick={finalizeAll} disabled={!!busy || !draftsCount}>
+              {busy === 'final' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Entwürfe abschließen ({draftsCount})
+            </Button>
+          )}
+          <Button variant="outline" className="rounded-xl gap-2" onClick={() => download('journal')} disabled={!!busy || !totals.finals}>
+            {busy === 'journal' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />} Lohnjournal (CSV)
+          </Button>
+          {canSettle && (
+            <Button variant="outline" className="rounded-xl gap-2" onClick={() => download('sepa')} disabled={!!busy || !totals.finals}>
+              {busy === 'sepa' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Landmark className="w-4 h-4" />} SEPA-Überweisung (XML)
+            </Button>
+          )}
+        </div>
+        {totals.blocked > 0 && (
+          <p className="text-sm text-red-700 flex items-center gap-2"><XCircle className="w-4 h-4" />
+            {totals.blocked} Abrechnung(en) können wegen fehlender Pflichtdaten oder Mindestlohn-Verstoß nicht abgeschlossen werden – Details per Klick auf die Zeile.
+          </p>
+        )}
+
+        {/* Liste */}
+        <Card className="rounded-3xl border-none shadow-lg overflow-hidden">
+          <div className="p-4 border-b">
+            <Tabs value={group} onValueChange={v => setGroup(v as Group)}>
+              <TabsList className="rounded-xl">
+                <TabsTrigger value="ALL" className="font-bold">Alle ({counts.ALL})</TabsTrigger>
+                <TabsTrigger value="REGULAR" className="font-bold">Voll-/Teilzeit ({counts.REGULAR})</TabsTrigger>
+                <TabsTrigger value="MIDIJOB" className="font-bold">Midijob ({counts.MIDIJOB})</TabsTrigger>
+                <TabsTrigger value="MINIJOB" className="font-bold">Minijob ({counts.MINIJOB})</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+          {loading ? (
+            <div className="py-20 flex justify-center"><Loader2 className="w-7 h-7 animate-spin text-primary" /></div>
+          ) : !visible.length ? (
+            <div className="py-16 text-center text-muted-foreground">Keine Beschäftigten in diesem Monat.</div>
+          ) : (
+            <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow className="bg-muted/40">
-                    <TableHead className="font-black">Mitarbeiter</TableHead>
-                    <TableHead className="text-right font-black">Stunden</TableHead>
-                    <TableHead className="text-right font-black">+ Übertrag</TableHead>
-                    <TableHead className="text-right font-black">Netto</TableHead>
-                    <TableHead className="text-right font-black">Minijob</TableHead>
-                    <TableHead className="text-right font-black">Bar</TableHead>
-                    <TableHead className="text-right font-black">→ Übertrag</TableHead>
-                    <TableHead className="text-center font-black">Status</TableHead>
-                    <TableHead />
+                  <TableRow>
+                    <TableHead>Mitarbeiter</TableHead>
+                    <TableHead className="text-right">Stunden</TableHead>
+                    <TableHead className="text-right">Brutto</TableHead>
+                    <TableHead className="text-right">Steuern</TableHead>
+                    <TableHead className="text-right">SV (AN)</TableHead>
+                    <TableHead className="text-right">Auszahlung</TableHead>
+                    <TableHead className="text-right hidden xl:table-cell">AG-Abgaben</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-center">Prüfung</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {workers.map(w => {
-                    const s   = settlements.get(w.id);
-                    const isSaving = saving === w.id;
+                  {visible.map(e => {
+                    const f = current(e).figures;
+                    const tax = f ? f.abzuege.lohnsteuer + f.abzuege.soli + f.abzuege.kirchensteuer : 0;
+                    const sv = f ? f.abzuege.kv + f.abzuege.pv + f.abzuege.rv + f.abzuege.av : 0;
                     return (
-                      <TableRow key={w.id} className="hover:bg-muted/20 transition-colors">
+                      <TableRow key={e.id} className="cursor-pointer hover:bg-primary/5" onClick={() => setSelected(e)}>
                         <TableCell>
-                          <div className="flex items-center gap-3">
-                            <Avatar className="w-8 h-8">
-                              <AvatarFallback className="text-xs font-black bg-primary/10 text-primary">
-                                {w.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0,2)}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div>
-                              <p className="font-semibold text-sm">{w.name}</p>
-                              <p className="text-xs text-muted-foreground">{fmtEur(w.hourlyRate)}/Std.</p>
-                            </div>
+                          <div className="font-bold">{e.name}</div>
+                          <div className="text-xs text-muted-foreground flex flex-wrap gap-x-2">
+                            {e.personalNr && <span>Nr. {e.personalNr}</span>}
+                            <span>{CONTRACT_LABEL[e.contractType]}{f?.category === 'UEBERGANG' && e.contractType !== 'MIDIJOB' ? ' · Übergangsbereich' : ''}</span>
+                            <span>{e.payType === 'MONTHLY' ? 'Gehalt' : 'Stundenlohn'}</span>
+                            {e.paymentMethod === 'BAR' && <span>bar</span>}
                           </div>
                         </TableCell>
-                        <TableCell className="text-right font-mono text-sm">{fmtMin(w.totalMinutes)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm text-amber-600">
-                          {w.prevRolloverMinutes > 0 ? `+${fmtMin(w.prevRolloverMinutes)}` : '—'}
-                        </TableCell>
-                        <TableCell className="text-right font-black text-sm text-primary">{fmtMin(w.netMinutes)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm text-blue-600">
-                          {s ? fmtEur(s.minijobAmount) : '—'}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm text-green-600">
-                          {s ? fmtEur(s.cashAmount) : '—'}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm text-amber-600">
-                          {s && s.rolloverMinutes > 0 ? fmtMin(s.rolloverMinutes) : '—'}
-                        </TableCell>
-                        <TableCell className="text-center">
-                          {s ? (
-                            <Badge className={
-                              s.status === 'SETTLED'
-                                ? 'bg-green-100 text-green-700 border-green-200 font-black'
-                                : 'bg-amber-100 text-amber-700 border-amber-200 font-black'
-                            }>
-                              {s.status === 'SETTLED' ? 'Abgerechnet' : 'Entwurf'}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-muted-foreground font-semibold">Offen</Badge>
+                        <TableCell className="text-right tabular-nums">
+                          {f ? fmtHours(f.hours.paid) : '—'}
+                          {f?.hours.usesZeitkonto && f.hours.zeitkontoAfter !== 0 && (
+                            <div className="text-[11px] text-amber-700" title="Arbeitszeitkonto nach dieser Abrechnung">Konto {fmtHours(f.hours.zeitkontoAfter)}</div>
                           )}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-1 justify-end">
-                            {isSaving ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <>
-                                <Button variant="ghost" size="icon" className="h-8 w-8" title="Verlauf"
-                                  onClick={() => openHistory(w)}>
-                                  <History className="w-4 h-4" />
-                                </Button>
-                                <Button variant="ghost" size="icon" className="h-8 w-8" title="Bearbeiten"
-                                  onClick={() => setEditWorker(w)}>
-                                  <Edit2 className="w-4 h-4" />
-                                </Button>
-                                {s?.status === 'DRAFT' && (
-                                  <>
-                                    <Button variant="ghost" size="icon" className="h-8 w-8 text-green-600 hover:text-green-700" title="Abrechnen"
-                                      onClick={() => handleSettle(w)}>
-                                      <CheckCircle2 className="w-4 h-4" />
-                                    </Button>
-                                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive/80" title="Löschen"
-                                      onClick={() => handleDelete(w)}>
-                                      <Trash2 className="w-4 h-4" />
-                                    </Button>
-                                  </>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </TableCell>
+                        <TableCell className="text-right tabular-nums font-bold">{f ? eur(f.gross) : '—'}</TableCell>
+                        <TableCell className="text-right tabular-nums text-red-700">{f ? (f.category === 'MINIJOB' ? 'pauschal' : eur(tax)) : '—'}</TableCell>
+                        <TableCell className="text-right tabular-nums text-red-700">{f ? eur(sv) : '—'}</TableCell>
+                        <TableCell className="text-right tabular-nums font-black">{f ? eur(f.payout) : '—'}</TableCell>
+                        <TableCell className="text-right tabular-nums hidden xl:table-cell text-muted-foreground">{f ? eur(f.employerTotal) : '—'}</TableCell>
+                        <TableCell><StatusBadge e={e} /></TableCell>
+                        <TableCell className="text-center"><WarningIcon e={e} /></TableCell>
                       </TableRow>
                     );
                   })}
                 </TableBody>
               </Table>
-            )}
+            </div>
+          )}
+        </Card>
+
+        <ContributionSummary employees={employees} />
+
+        {/* Hinweise */}
+        <Card className="rounded-3xl border-none shadow-md bg-muted/30">
+          <CardContent className="p-5 text-sm text-muted-foreground space-y-2">
+            <p className="flex gap-2"><Info className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
+              <span><b className="text-foreground">So wird gerechnet:</b> Lohnsteuer, Solidaritätszuschlag und Kirchensteuer nach dem amtlichen
+              Programmablaufplan des BMF; Sozialversicherung mit den Rechengrößen {year} (Beitragsbemessungsgrenzen, Übergangsbereich mit Faktor F,
+              Minijob-Pauschalen, PV-Kinderstaffel). Stundenlöhne aus der genehmigten Zeiterfassung vom 21. des Vormonats bis zum 20.</span></p>
+            <p className="flex gap-2"><Lock className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
+              <span><b className="text-foreground">Minijob:</b> Stunden über der 603-€-Grenze werden nicht bar ausgezahlt, sondern ins Arbeitszeitkonto
+              übertragen und in schwächeren Monaten vergütet (schriftliche Vereinbarung nötig, Ausgleich innerhalb von 12 Monaten).</span></p>
+            <p className="flex gap-2"><FileText className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
+              <span><b className="text-foreground">Meldungen:</b> SV-Meldungen (DEÜV), Beitragsnachweise und Lohnsteuer-Anmeldung übermittelt Ihr
+              Steuerberater mit zertifizierter Software – dafür das Lohnjournal exportieren.</span></p>
           </CardContent>
         </Card>
 
-        {/* ── Info box ── */}
-        <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 flex gap-3">
-          <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
-          <div className="text-sm text-blue-700 space-y-1">
-            <p className="font-semibold">Minijob-Grenze: {fmtEur(MINIJOB_LIMIT_EUR)}/Monat</p>
-            <p>Der Minijob-Betrag wird per Banküberweisung überwiesen. Alles darüber hinaus kann bar ausgezahlt oder auf den nächsten Monat übertragen werden.</p>
-          </div>
-        </div>
+        {data && data.legacyCount > 0 && (
+          <Card className="rounded-3xl border-none shadow-md">
+            <CardContent className="p-5 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <p className="font-bold flex items-center gap-2"><Archive className="w-4 h-4" />Archiv: frühere Minijob-Aufteilungen ({data.legacyCount})</p>
+                {!legacy && <Button variant="outline" size="sm" className="rounded-xl" onClick={loadLegacy}>Anzeigen</Button>}
+              </div>
+              {legacy && (
+                <div className="overflow-x-auto max-h-80">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead>Zeitraum</TableHead><TableHead>Mitarbeiter</TableHead>
+                      <TableHead className="text-right">Minijob</TableHead><TableHead className="text-right">Bar</TableHead>
+                      <TableHead className="text-right">Übertrag</TableHead><TableHead>Status</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {legacy.map(r => (
+                        <TableRow key={r.id}>
+                          <TableCell>{dmy(r.period_start)} – {dmy(r.period_end)}</TableCell>
+                          <TableCell>{r.employee_name}</TableCell>
+                          <TableCell className="text-right tabular-nums">{eur(Number(r.minijob_amount))}</TableCell>
+                          <TableCell className="text-right tabular-nums">{eur(Number(r.cash_amount))}</TableCell>
+                          <TableCell className="text-right tabular-nums">{fmtHours(Number(r.rollover_minutes))}</TableCell>
+                          <TableCell>{r.status === 'SETTLED' ? 'abgerechnet' : 'Entwurf'}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">Nur zur Ansicht. Der letzte Übertrag wurde als Anfangsbestand ins Arbeitszeitkonto übernommen.</p>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
-      {/* ── Edit/Create dialog ── */}
-      {editWorker && (
-        <EditDialog
-          worker={editWorker}
-          existingSettlement={settlements.get(editWorker.id) ?? null}
-          saving={saving === editWorker.id}
-          onSave={(draft) => handleSave(editWorker, draft)}
-          onClose={() => setEditWorker(null)}
-        />
-      )}
-
-      {/* ── History dialog ── */}
-      <Dialog open={historyOpen} onOpenChange={v => { setHistoryOpen(v); if (!v) setHistoryEditSettlement(null); }}>
-        <DialogContent className="max-w-3xl rounded-3xl">
-          <DialogTitle className="flex items-center gap-2">
-            <History className="w-5 h-5 text-primary" /> Verlauf — {historyEmployee?.name}
-          </DialogTitle>
-          <DialogDescription>
-            Alle Abrechnungsperioden · Jede Periode kann bearbeitet werden
-          </DialogDescription>
-
-          {historyEditSettlement ? (
-            /* ── Inline correction editor ── */
-            <div className="space-y-4 pt-1">
-              <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span className="text-sm font-semibold text-amber-700">
-                  Korrektur: {historyEditSettlement.periodStart} → {historyEditSettlement.periodEnd}
-                  {historyEditSettlement.status === 'SETTLED' && (
-                    <span className="block text-xs font-normal mt-0.5">
-                      Abgeschlossene Abrechnung — wird nach dem Speichern auf Entwurf zurückgesetzt.
-                    </span>
-                  )}
-                </span>
-              </div>
-              <HistoryEditForm
-                settlement={historyEditSettlement}
-                saving={saving === historyEmployee?.id}
-                onSave={(draft) => handleHistorySave(historyEditSettlement, draft)}
-                onCancel={() => setHistoryEditSettlement(null)}
-              />
-            </div>
-          ) : historyData.length === 0 ? (
-            <p className="text-muted-foreground text-center py-8">Keine Abrechnungen vorhanden</p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/40">
-                  <TableHead>Zeitraum</TableHead>
-                  <TableHead className="text-right">Netto-Std.</TableHead>
-                  <TableHead className="text-right">Minijob</TableHead>
-                  <TableHead className="text-right">Bar</TableHead>
-                  <TableHead className="text-right font-black text-amber-700">→ Übertrag</TableHead>
-                  <TableHead className="text-center">Status</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {historyData.map(s => (
-                  <TableRow key={s.id} className={s.rolloverMinutes > 0 ? 'bg-amber-50/40' : ''}>
-                    <TableCell className="text-sm font-mono text-xs">
-                      {s.periodStart} → {s.periodEnd}
-                    </TableCell>
-                    <TableCell className="text-right font-mono text-sm">{fmtMin(s.netMinutes)}</TableCell>
-                    <TableCell className="text-right text-blue-600 font-mono text-sm">{fmtEur(s.minijobAmount)}</TableCell>
-                    <TableCell className="text-right text-green-600 font-mono text-sm">{fmtEur(s.cashAmount)}</TableCell>
-                    <TableCell className="text-right font-black text-sm">
-                      {s.rolloverMinutes > 0 ? (
-                        <span className="text-amber-600 flex items-center justify-end gap-1">
-                          <RotateCcw className="w-3 h-3" /> {fmtMin(s.rolloverMinutes)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Badge className={s.status === 'SETTLED'
-                        ? 'bg-green-100 text-green-700 border-green-200 font-black text-xs'
-                        : 'bg-amber-100 text-amber-700 border-amber-200 font-black text-xs'
-                      }>
-                        {s.status === 'SETTLED' ? 'Abgerechnet' : 'Entwurf'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" title="Korrigieren"
-                        onClick={() => setHistoryEditSettlement(s)}>
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </DialogContent>
-      </Dialog>
+      <PayslipDetailDialog
+        employee={selected}
+        year={year}
+        month={month}
+        canManage={canManage}
+        canSettle={canSettle}
+        onClose={() => setSelected(null)}
+        onChanged={load}
+        onPdf={showPdf}
+      />
+      <PdfPreviewDialog
+        open={pdf.open}
+        onOpenChange={o => setPdf(p => ({ ...p, open: o }))}
+        pdf={pdf.pdf}
+        title={pdf.title}
+        error={pdf.error}
+      />
     </Shell>
   );
 }
 
-// ─── Period Selector ──────────────────────────────────────────────────────────
-
-function PeriodSelector({ month, year, onChange }: {
-  month: number; year: number;
-  onChange: (m: number, y: number) => void;
-}) {
-  const years = [year - 1, year, year + 1];
-  return (
-    <div className="flex items-center gap-2">
-      <Select value={String(month)} onValueChange={v => onChange(Number(v), year)}>
-        <SelectTrigger className="w-36 rounded-xl font-semibold">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {MONTH_NAMES.map((m, i) => (
-            <SelectItem key={i} value={String(i)}>{m}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select value={String(year)} onValueChange={v => onChange(month, Number(v))}>
-        <SelectTrigger className="w-24 rounded-xl font-semibold">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {years.map(y => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-
-// ─── Edit Dialog ──────────────────────────────────────────────────────────────
-
-interface DraftValues {
-  minijobMinutes: number;
-  cashMinutes: number;
-  rolloverMinutes: number;
-  cashHourlyRate: number;
-  notes: string;
-}
-
-function EditDialog({ worker, existingSettlement, saving, onSave, onClose }: {
-  worker: WorkerStats;
-  existingSettlement: Settlement | null;
-  saving: boolean;
-  onSave: (draft: DraftValues) => void;
-  onClose: () => void;
-}) {
-  const maxMinijob  = calcMinijobMax(worker.hourlyRate, MINIJOB_LIMIT_EUR);
-  const net         = worker.netMinutes;
-
-  // Auto-calculate defaults: fill Minijob first, rest = cash, rollover = 0
-  const defaultMinijob  = Math.min(maxMinijob, net);
-  const defaultCash     = Math.max(0, net - defaultMinijob);
-
-  const [minijobH, setMinijobH] = useState(
-    existingSettlement ? Math.floor(existingSettlement.minijobMinutes / 60) : Math.floor(defaultMinijob / 60)
-  );
-  const [minijobM, setMinijobM] = useState(
-    existingSettlement ? existingSettlement.minijobMinutes % 60 : defaultMinijob % 60
-  );
-  const [cashH, setCashH] = useState(
-    existingSettlement ? Math.floor(existingSettlement.cashMinutes / 60) : Math.floor(defaultCash / 60)
-  );
-  const [cashM, setCashM] = useState(
-    existingSettlement ? existingSettlement.cashMinutes % 60 : defaultCash % 60
-  );
-  const [cashRate, setCashRate] = useState(
-    existingSettlement?.cashHourlyRate
-      ? Number(existingSettlement.cashHourlyRate)
-      : worker.hourlyRate
-  );
-  const [notes, setNotes] = useState(existingSettlement?.notes ?? '');
-
-  const minijobMin   = minijobH * 60 + minijobM;
-  const cashMin      = cashH * 60 + cashM;
-  const allocatedMin = minijobMin + cashMin;
-  const rolloverMin  = Math.max(0, net - allocatedMin);
-  const overAllocated = allocatedMin > net;
-
-  const minijobEur  = minutesToEur(minijobMin, worker.hourlyRate);
-  const cashEur     = minutesToEur(cashMin, cashRate);
-  const minijobOver = minijobMin > maxMinijob;
-
-  return (
-    <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-w-lg rounded-3xl">
-        <DialogTitle className="flex items-center gap-2">
-          <Wallet className="w-5 h-5 text-primary" />
-          Abrechnung — {worker.name}
-        </DialogTitle>
-        <DialogDescription>
-          Stunden aufteilen: Minijob (Banküberweisung) · Bar · Übertrag
-        </DialogDescription>
-
-        {existingSettlement?.status === 'SETTLED' && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="text-sm text-amber-700 font-semibold">
-              Diese Abrechnung ist abgeschlossen. Nach dem Speichern wird sie auf <strong>Entwurf</strong> zurückgesetzt und muss erneut abgerechnet werden.
-            </span>
-          </div>
-        )}
-
-        {/* Summary */}
-        <div className="grid grid-cols-3 gap-3 bg-muted/40 rounded-2xl p-4">
-          <div className="text-center">
-            <p className="text-xs text-muted-foreground font-semibold uppercase">Gearbeitet</p>
-            <p className="text-xl font-black text-primary">{fmtMin(worker.totalMinutes)}</p>
-          </div>
-          <div className="text-center">
-            <p className="text-xs text-muted-foreground font-semibold uppercase">+ Übertrag</p>
-            <p className="text-xl font-black text-amber-600">
-              {worker.prevRolloverMinutes > 0 ? `+${fmtMin(worker.prevRolloverMinutes)}` : '—'}
-            </p>
-          </div>
-          <div className="text-center">
-            <p className="text-xs text-muted-foreground font-semibold uppercase">Netto</p>
-            <p className="text-xl font-black text-green-600">{fmtMin(net)}</p>
-          </div>
-        </div>
-
-        <div className="space-y-5 pt-1">
-          {/* Minijob */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="font-black flex items-center gap-2 text-blue-700">
-                <Banknote className="w-4 h-4" /> Minijob (Banküberweisung)
-              </Label>
-              <span className="text-sm font-black text-blue-700">{fmtEur(minijobEur)}</span>
-            </div>
-            <div className="flex gap-2">
-              <div className="flex-1">
-                <Label className="text-xs text-muted-foreground">Stunden</Label>
-                <Input type="number" min={0} value={minijobH}
-                  onChange={e => setMinijobH(Math.max(0, Number(e.target.value)))}
-                  className="rounded-xl" />
-              </div>
-              <div className="flex-1">
-                <Label className="text-xs text-muted-foreground">Minuten</Label>
-                <Input type="number" min={0} max={59} value={minijobM}
-                  onChange={e => setMinijobM(Math.max(0, Math.min(59, Number(e.target.value))))}
-                  className="rounded-xl" />
-              </div>
-            </div>
-            {minijobOver && (
-              <p className="text-xs text-amber-600 flex items-center gap-1">
-                <AlertCircle className="w-3 h-3" />
-                Über Minijob-Grenze ({fmtEur(MINIJOB_LIMIT_EUR)}). Max. {fmtMin(maxMinijob)}.
-              </p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              Minijob-Max: {fmtMin(maxMinijob)} = {fmtEur(MINIJOB_LIMIT_EUR)} ÷ {fmtEur(worker.hourlyRate)}/Std.
-            </p>
-          </div>
-
-          <Separator />
-
-          {/* Cash */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="font-black flex items-center gap-2 text-green-700">
-                <Wallet className="w-4 h-4" /> Barzahlung
-              </Label>
-              <span className="text-sm font-black text-green-700">{fmtEur(cashEur)}</span>
-            </div>
-            <div className="flex gap-2">
-              <div className="flex-1">
-                <Label className="text-xs text-muted-foreground">Stunden</Label>
-                <Input type="number" min={0} value={cashH}
-                  onChange={e => setCashH(Math.max(0, Number(e.target.value)))}
-                  className="rounded-xl" />
-              </div>
-              <div className="flex-1">
-                <Label className="text-xs text-muted-foreground">Minuten</Label>
-                <Input type="number" min={0} max={59} value={cashM}
-                  onChange={e => setCashM(Math.max(0, Math.min(59, Number(e.target.value))))}
-                  className="rounded-xl" />
-              </div>
-            </div>
-            <div className="flex items-center gap-2 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
-              <Label className="text-xs text-green-700 font-semibold whitespace-nowrap">Stundenlohn Bar (€)</Label>
-              <Input
-                type="number" min={0} step={0.01}
-                value={cashRate}
-                onChange={e => setCashRate(Math.max(0, Number(e.target.value)))}
-                className="rounded-lg h-8 text-sm font-black text-green-700 border-green-200 bg-white w-24"
-              />
-              <span className="text-xs text-green-600 whitespace-nowrap">
-                = {fmtEur(cashEur)} gesamt
-              </span>
-            </div>
-          </div>
-
-          <Separator />
-
-          {/* Rollover (auto-calculated) */}
-          <div className="bg-amber-50 border border-amber-100 rounded-2xl p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <RotateCcw className="w-4 h-4 text-amber-600" />
-              <div>
-                <p className="font-black text-sm text-amber-700">→ Übertrag nächster Monat</p>
-                <p className="text-xs text-amber-600">Netto − Minijob − Bar</p>
-              </div>
-            </div>
-            <p className="text-xl font-black text-amber-600">{fmtMin(rolloverMin)}</p>
-          </div>
-
-          {overAllocated && (
-            <p className="text-sm text-destructive flex items-center gap-2">
-              <AlertCircle className="w-4 h-4" />
-              Zuweisung ({fmtMin(allocatedMin)}) überschreitet verfügbare Stunden ({fmtMin(net)}).
-            </p>
-          )}
-
-          {/* Notes */}
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground">Notiz (optional)</Label>
-            <Textarea value={notes} onChange={e => setNotes(e.target.value)}
-              placeholder="z.B. Oktober-Zahlung bar übergeben..."
-              className="rounded-xl text-sm resize-none" rows={2} />
-          </div>
-        </div>
-
-        <DialogFooter className="gap-2 pt-2">
-          <Button variant="outline" onClick={onClose} className="rounded-xl flex-1">Abbrechen</Button>
-          <Button
-            className="rounded-xl flex-1 font-black"
-            disabled={saving || overAllocated || minijobOver}
-            onClick={() => onSave({ minijobMinutes: minijobMin, cashMinutes: cashMin, rolloverMinutes: rolloverMin, cashHourlyRate: cashRate, notes })}
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Entwurf speichern'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ─── History Edit Form ────────────────────────────────────────────────────────
-// Lightweight editor used inside the Verlauf dialog to correct a past-period DRAFT
-
-function HistoryEditForm({ settlement: s, saving, onSave, onCancel }: {
-  settlement: Settlement;
-  saving: boolean;
-  onSave: (draft: DraftValues) => void;
-  onCancel: () => void;
-}) {
-  const maxMinijob = calcMinijobMax(s.hourlyRate, s.minijobLimitEur);
-  const net        = s.netMinutes;
-
-  const [minijobH, setMinijobH] = useState(Math.floor(s.minijobMinutes / 60));
-  const [minijobM, setMinijobM] = useState(s.minijobMinutes % 60);
-  const [cashH,    setCashH]    = useState(Math.floor(s.cashMinutes / 60));
-  const [cashM,    setCashM]    = useState(s.cashMinutes % 60);
-  const [cashRate, setCashRate] = useState(Number(s.cashHourlyRate || s.hourlyRate));
-  const [notes,    setNotes]    = useState(s.notes ?? '');
-
-  const minijobMin   = minijobH * 60 + minijobM;
-  const cashMin      = cashH * 60 + cashM;
-  const allocatedMin = minijobMin + cashMin;
-  const rolloverMin  = Math.max(0, net - allocatedMin);
-  const overAlloc    = allocatedMin > net;
-  const overMinijob  = minijobMin > maxMinijob;
-
-  return (
-    <div className="space-y-4">
-      {/* Hours summary */}
-      <div className="grid grid-cols-3 gap-3 bg-muted/40 rounded-2xl p-4 text-center">
-        <div>
-          <p className="text-xs text-muted-foreground font-semibold uppercase">Gearbeitet</p>
-          <p className="text-lg font-black text-primary">{fmtMin(s.totalMinutes)}</p>
-        </div>
-        <div>
-          <p className="text-xs text-muted-foreground font-semibold uppercase">+ Übertrag</p>
-          <p className="text-lg font-black text-amber-600">
-            {s.prevRolloverMinutes > 0 ? `+${fmtMin(s.prevRolloverMinutes)}` : '—'}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-muted-foreground font-semibold uppercase">Netto</p>
-          <p className="text-lg font-black text-green-600">{fmtMin(net)}</p>
-        </div>
-      </div>
-
-      {/* Minijob */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="font-black text-blue-700 flex items-center gap-2">
-            <Banknote className="w-4 h-4" /> Minijob
-          </Label>
-          <span className="text-sm font-black text-blue-700">{fmtEur(minutesToEur(minijobMin, s.hourlyRate))}</span>
-        </div>
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <Label className="text-xs text-muted-foreground">Stunden</Label>
-            <Input type="number" min={0} value={minijobH}
-              onChange={e => setMinijobH(Math.max(0, Number(e.target.value)))} className="rounded-xl" />
-          </div>
-          <div className="flex-1">
-            <Label className="text-xs text-muted-foreground">Minuten</Label>
-            <Input type="number" min={0} max={59} value={minijobM}
-              onChange={e => setMinijobM(Math.max(0, Math.min(59, Number(e.target.value))))} className="rounded-xl" />
-          </div>
-        </div>
-        {overMinijob && (
-          <p className="text-xs text-amber-600 flex items-center gap-1">
-            <AlertCircle className="w-3 h-3" /> Über Minijob-Grenze. Max. {fmtMin(maxMinijob)}.
-          </p>
-        )}
-      </div>
-
-      <Separator />
-
-      {/* Cash */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="font-black text-green-700 flex items-center gap-2">
-            <Wallet className="w-4 h-4" /> Bar
-          </Label>
-          <span className="text-sm font-black text-green-700">{fmtEur(minutesToEur(cashMin, cashRate))}</span>
-        </div>
-        <div className="flex gap-2">
-          <div className="flex-1">
-            <Label className="text-xs text-muted-foreground">Stunden</Label>
-            <Input type="number" min={0} value={cashH}
-              onChange={e => setCashH(Math.max(0, Number(e.target.value)))} className="rounded-xl" />
-          </div>
-          <div className="flex-1">
-            <Label className="text-xs text-muted-foreground">Minuten</Label>
-            <Input type="number" min={0} max={59} value={cashM}
-              onChange={e => setCashM(Math.max(0, Math.min(59, Number(e.target.value))))} className="rounded-xl" />
-          </div>
-        </div>
-        <div className="flex items-center gap-2 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
-          <Label className="text-xs text-green-700 font-semibold whitespace-nowrap">Stundenlohn Bar (€)</Label>
-          <Input
-            type="number" min={0} step={0.01}
-            value={cashRate}
-            onChange={e => setCashRate(Math.max(0, Number(e.target.value)))}
-            className="rounded-lg h-8 text-sm font-black text-green-700 border-green-200 bg-white w-24"
-          />
-          <span className="text-xs text-green-600 whitespace-nowrap">
-            = {fmtEur(minutesToEur(cashMin, cashRate))} gesamt
-          </span>
-        </div>
-      </div>
-
-      {/* Auto rollover */}
-      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <RotateCcw className="w-4 h-4 text-amber-600" />
-          <div>
-            <p className="font-black text-sm text-amber-700">→ Übertrag nächster Monat</p>
-            <p className="text-xs text-amber-600">Netto − Minijob − Bar (automatisch)</p>
-          </div>
-        </div>
-        <p className="text-2xl font-black text-amber-600">{fmtMin(rolloverMin)}</p>
-      </div>
-
-      {overAlloc && (
-        <p className="text-sm text-destructive flex items-center gap-2">
-          <AlertCircle className="w-4 h-4" />
-          Zuweisung ({fmtMin(allocatedMin)}) überschreitet Netto ({fmtMin(net)}).
-        </p>
-      )}
-
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">Notiz</Label>
-        <Textarea value={notes} onChange={e => setNotes(e.target.value)}
-          placeholder="Korrekturgrund..." className="rounded-xl text-sm resize-none" rows={2} />
-      </div>
-
-      <div className="flex gap-2 pt-1">
-        <Button variant="outline" onClick={onCancel} className="rounded-xl flex-1">Abbrechen</Button>
-        <Button
-          className="rounded-xl flex-1 font-black"
-          disabled={saving || overAlloc || overMinijob}
-          onClick={() => onSave({ minijobMinutes: minijobMin, cashMinutes: cashMin, rolloverMinutes: rolloverMin, cashHourlyRate: cashRate, notes })}
-        >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Korrektur speichern'}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-// ─── Row mapper ───────────────────────────────────────────────────────────────
-
-function rowToSettlement(row: any): Settlement {
-  return {
-    id:                   row.id,
-    employeeId:           row.employee_id,
-    periodStart:          row.period_start,
-    periodEnd:            row.period_end,
-    totalMinutes:         row.total_minutes,
-    prevRolloverMinutes:  row.prev_rollover_minutes,
-    netMinutes:           row.net_minutes,
-    minijobMinutes:       row.minijob_minutes,
-    cashMinutes:          row.cash_minutes,
-    rolloverMinutes:      row.rollover_minutes,
-    hourlyRate:           Number(row.hourly_rate),
-    cashHourlyRate:       Number(row.cash_hourly_rate ?? row.hourly_rate),
-    minijobLimitEur:      Number(row.minijob_limit_eur),
-    minijobAmount:        Number(row.minijob_amount),
-    cashAmount:           Number(row.cash_amount),
-    status:               row.status,
-    notes:                row.notes,
-    settledAt:            row.settled_at,
-    employeeName:         row.employee_name,
-  };
-}
