@@ -41,7 +41,7 @@ export function Shell({ children, userRole, userName }: ShellProps) {
   const { branding, productName, companyName } = useCompanyBranding();
   const pathname = usePathname();
   const router = useRouter();
-  const { logout, changePassword } = useAuth();
+  const { logout, changePassword, userProfile } = useAuth();
   const { toast } = useToast();
 
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
@@ -68,6 +68,9 @@ export function Shell({ children, userRole, userName }: ShellProps) {
   ];
 
   const filteredNavItems = navItems.filter(item => item.roles.includes(userRole));
+  if (userProfile?.platformAdmin) {
+    filteredNavItems.push({ label: 'Plattform', icon: Building2, href: '/plattform', roles: ['SUPER_ADMIN'] });
+  }
 
   const handleChangePassword = async () => {
     if (!currentPassword) {

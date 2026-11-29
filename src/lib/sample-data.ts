@@ -241,10 +241,15 @@ export async function deleteSampleData(db: Db, companyId: string): Promise<numbe
     RETURNING 1
   `).length;
   if (ids.length) {
+    // Probeweise berechnete (nicht abgeschlossene) Lohnabrechnungen der Beispiel-Mitarbeiter
+    await db`DELETE FROM payslips WHERE company_id = ${companyId} AND status = 'DRAFT'
+               AND employee_id::text = ANY(${db.array(ids)}::text[])`;
     removed += (await db`
       DELETE FROM users u WHERE u.company_id = ${companyId} AND u.id::text = ANY(${db.array(ids)}::text[])
          AND NOT EXISTS (SELECT 1 FROM time_entries t WHERE t.employee_id = u.id)
          AND NOT EXISTS (SELECT 1 FROM winter_service_logs w WHERE w.employee_id = u.id)
+         AND NOT EXISTS (SELECT 1 FROM payslips p WHERE p.employee_id = u.id)
+         AND NOT EXISTS (SELECT 1 FROM payroll_settlements ps WHERE ps.employee_id = u.id)
       RETURNING 1
     `).length;
   }

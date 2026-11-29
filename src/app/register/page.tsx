@@ -21,6 +21,7 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     companyName: '', name: '', email: '', password: '', passwordRepeat: '', acceptTerms: false,
+    withSampleData: true, website: '',
   });
 
   useEffect(() => {
@@ -50,12 +51,15 @@ export default function RegisterPage() {
           email: form.email,
           password: form.password,
           acceptTerms: form.acceptTerms,
+          withSampleData: form.withSampleData,
+          website: form.website,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || 'Registrierung fehlgeschlagen');
-      // Full reload so the session cookie is picked up; settings shows the setup checklist.
-      window.location.href = '/settings';
+      // Full reload so the session cookie is picked up. With sample data the
+      // dashboard is the better first view; otherwise settings shows the setup checklist.
+      window.location.href = form.withSampleData ? '/dashboard' : '/settings';
     } catch (error) {
       toast({
         variant: 'destructive',
@@ -130,6 +134,24 @@ export default function RegisterPage() {
             </div>
             <p className="text-[11px] text-muted-foreground -mt-2">Mindestens 12 Zeichen.</p>
 
+            {/* Honeypot – für Menschen unsichtbar, Bots füllen es aus */}
+            <div aria-hidden="true" className="absolute -left-[10000px] top-auto w-px h-px overflow-hidden">
+              <label htmlFor="website">Website</label>
+              <input id="website" name="website" tabIndex={-1} autoComplete="off" value={form.website} onChange={set('website')} />
+            </div>
+
+            <label className="flex items-start gap-3 rounded-2xl border border-primary/15 bg-primary/5 p-3 text-sm cursor-pointer">
+              <Checkbox
+                checked={form.withSampleData}
+                onCheckedChange={v => setForm(f => ({ ...f, withSampleData: v === true }))}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-bold block">Mit Beispieldaten starten</span>
+                <span className="text-muted-foreground">Objekte, Mitarbeiter und Einsätze zum Ausprobieren. Sie können die Beispieldaten jederzeit unter „Einstellungen“ mit einem Klick löschen.</span>
+              </span>
+            </label>
+
             <label className="flex items-start gap-3 text-sm cursor-pointer">
               <Checkbox
                 checked={form.acceptTerms}
@@ -150,8 +172,11 @@ export default function RegisterPage() {
             </label>
 
             <Button type="submit" className="w-full h-12 font-black text-lg shadow-lg" disabled={submitting || !form.acceptTerms}>
-              {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : 'Konto erstellen'}
+              {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : 'Kostenlos testen'}
             </Button>
+            <p className="text-center text-xs text-muted-foreground -mt-2">
+              14 Tage kostenlos, ohne Zahlungsdaten. Die Testphase beginnt mit der Bestätigung Ihrer E-Mail-Adresse.
+            </p>
             <p className="text-center text-sm text-muted-foreground">
               Schon registriert? <Link href="/" className="font-bold text-primary hover:underline">Anmelden</Link>
             </p>

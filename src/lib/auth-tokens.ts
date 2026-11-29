@@ -7,6 +7,7 @@
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { trialDays } from '@/lib/billing/pricing';
 import sql, { type Db } from '@/lib/db';
 
 export type TokenPurpose = 'verify' | 'reset' | 'invite';
@@ -131,6 +132,11 @@ export async function setPasswordWithToken(token: unknown, password: unknown): P
 export async function verifyEmailWithToken(token: unknown): Promise<TokenUser> {
   return consume(token, ['verify'], async (db, user) => {
     await db`UPDATE users SET email_verified_at = COALESCE(email_verified_at, NOW()) WHERE id = ${user.userId}`;
+    // Selbstregistrierung: mit der Bestätigung beginnt die Testphase.
+    await db`
+      UPDATE companies SET signup_pending = FALSE, trial_ends_at = NOW() + make_interval(days => ${trialDays()})
+       WHERE id = ${user.companyId} AND signup_pending
+    `;
     return user;
   });
 }
