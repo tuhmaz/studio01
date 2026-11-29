@@ -5,6 +5,7 @@ import { hasPermission, isAdminLike } from '@/lib/permissions';
 import { writeAuditLog } from '@/lib/audit';
 import { getRequestIp, getRequestSession, getUserAgent } from '@/lib/request-context';
 import { mailEnabled } from '@/lib/mail';
+import { dateOnly } from '@/lib/employment';
 import { sendInvite } from '@/lib/account-mail';
 import { generatePassword } from '@/lib/import/run';
 
@@ -102,6 +103,8 @@ export async function POST(req: NextRequest) {
 
   const hasChurchTax = body.hasChurchTax === true;
   const bundesland = optionalText(body.bundesland)?.toUpperCase() ?? 'ST';
+  const contractStart = body.contractStart ? dateOnly(String(body.contractStart)) : null;
+  if (body.contractStart && !contractStart) return bad('Ungültiges Eintrittsdatum.');
   const svNr = optionalText(body.svNr);
   const steuerId = optionalText(body.steuerId);
   const statusTaetigkeit = optionalText(body.statusTaetigkeit);
@@ -122,12 +125,12 @@ export async function POST(req: NextRequest) {
         company_id, name, email, password_hash, role,
         contract_type, hourly_rate, monthly_target_hours,
         tax_class, kinder, has_church_tax, bundesland,
-        sv_nr, steuer_id, status_taetigkeit
+        sv_nr, steuer_id, status_taetigkeit, contract_start
       ) VALUES (
         ${companyId}, ${name}, ${email}, ${passwordHash}, ${role},
         ${contractType}, ${hourlyRate}, ${monthlyTargetHours},
         ${taxClass}, ${kinder}, ${hasChurchTax}, ${bundesland},
-        ${svNr}, ${steuerId}, ${statusTaetigkeit}
+        ${svNr}, ${steuerId}, ${statusTaetigkeit}, ${contractStart}
       )
       RETURNING id, name, email, role, company_id
     `);

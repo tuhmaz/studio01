@@ -52,6 +52,7 @@ export async function requestPasswordReset(email: string): Promise<boolean> {
   const [user] = await sql`
     SELECT id::text AS id, company_id, name, email FROM users
      WHERE lower(email) = ${email.trim().toLowerCase()} AND can_login_with_password IS NOT FALSE
+       AND (contract_end IS NULL OR contract_end >= (NOW() AT TIME ZONE 'Europe/Berlin')::date)
      LIMIT 1
   `;
   if (!user) return false;

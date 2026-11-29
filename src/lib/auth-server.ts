@@ -42,12 +42,15 @@ async function validateSessionPayload(payload: RawSessionPayload): Promise<Sessi
   if (!payload.userId || !payload.companyId) return null;
 
   const [user] = await sql`
-    SELECT id, company_id, role, name, email, client_id, password_changed_at, sessions_revoked_at
+    SELECT id, company_id, role, name, email, client_id, password_changed_at, sessions_revoked_at,
+           (contract_end IS NOT NULL AND contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
       FROM public.users
      WHERE id = ${payload.userId}
      LIMIT 1
   `;
   if (!user || user.company_id !== payload.companyId) return null;
+  // Nach dem Austritt (letzter Arbeitstag vorbei) gilt keine Sitzung mehr.
+  if (user.exited) return null;
 
   const issuedAtMs = typeof payload.iat === 'number' ? payload.iat * 1000 : 0;
   const passwordChangedAtMs = user.password_changed_at

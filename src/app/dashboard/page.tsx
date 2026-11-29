@@ -1,5 +1,6 @@
 "use client";
 
+import { berlinDate, isEmployedOn } from '@/lib/employment';
 import { useState, useEffect, useMemo } from 'react';
 import { Shell } from '@/components/layout/Shell';
 import { UserRole } from '@/lib/types';
@@ -92,7 +93,7 @@ export default function DashboardPage() {
         { label: 'Aktive Objekte',  value: `${jobSites?.length ?? 0}`,            icon: MapPin,       color: 'text-blue-600',   sub: 'Gesamt im System' },
         { label: 'Remote Bonus',    value: `${remoteSitesCount}`,                  icon: TrendingUp,   color: 'text-purple-600', sub: 'Fernobjekte mit Zusatzzeit' },
         { label: 'Einsätze heute',  value: `${todayAssignments?.length ?? 0}`,     icon: Calendar,     color: 'text-orange-600', sub: `${completedToday} abgeschlossen` },
-        { label: 'Team',            value: `${employees?.length ?? 0}`,            icon: Users,        color: 'text-green-600',  sub: 'Mitarbeiter aktiv' },
+        { label: 'Team',            value: `${(employees ?? []).filter((e: any) => e.role !== 'CLIENT' && isEmployedOn(e, berlinDate())).length}`,            icon: Users,        color: 'text-green-600',  sub: 'Mitarbeiter aktiv' },
       ]
     : [
         { label: 'Meine Einsätze', value: `${todayAssignments?.length ?? 0}`,      icon: MapPin,       color: 'text-blue-600',   sub: 'Heute zugewiesen' },

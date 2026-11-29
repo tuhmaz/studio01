@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { EXIT_REASONS, berlinDate, dateOnly, employmentStatus, fmtDate } from '@/lib/employment';
 import { Badge } from '@/components/ui/badge';
 import {
   UserPlus,
@@ -21,7 +23,8 @@ import {
   Loader2,
   Lock,
   FileSpreadsheet,
-  Send
+  Send,
+  CalendarDays
 } from 'lucide-react';
 import { User as UserType, ContractType, UserRole } from '@/lib/types';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -61,7 +64,10 @@ const MANAGED_ROLE_OPTIONS: Record<UserRole, UserRole[]> = {
   CLIENT: [],
 };
 
-type TeamMemberFormData = Partial<UserType> & {
+type Employment = { contractStart?: string | null; contractEnd?: string | null; exitReason?: string | null };
+type TeamMember = UserType & Employment;
+
+type TeamMemberFormData = Partial<UserType> & Employment & {
   password: string;
   confirmPassword: string;
   svNr?: string;
@@ -71,6 +77,7 @@ type TeamMemberFormData = Partial<UserType> & {
 
 export default function TeamPage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'ended' | 'all'>('active');
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserType | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -115,7 +122,7 @@ export default function TeamPage() {
   });
 
   // Map DB rows (snake_case) to app UserType (camelCase)
-  const team: UserType[] = React.useMemo(() => {
+  const team: TeamMember[] = React.useMemo(() => {
     if (!teamRaw) return [];
     return (teamRaw as any[]).map((row: any) => ({
       id: row.id,
@@ -136,6 +143,9 @@ export default function TeamPage() {
       steuerId: row.steuer_id,
       statusTaetigkeit: row.status_taetigkeit,
       kvZusatzRate: parseFloat(row.kv_zusatz_rate) || 1.7,
+      contractStart: dateOnly(row.contract_start),
+      contractEnd: dateOnly(row.contract_end),
+      exitReason: row.exit_reason ?? null,
     }));
   }, [teamRaw]);
 
@@ -238,6 +248,7 @@ export default function TeamPage() {
             steuerId: formData.steuerId || null,
             statusTaetigkeit: formData.statusTaetigkeit || null,
             kvZusatzRate: formData.kvZusatzRate ?? 1.7,
+            contractStart: formData.contractStart || null,
           }),
         });
         const payload = await response.json().catch(() => null);
@@ -281,15 +292,21 @@ export default function TeamPage() {
               steuer_id: formData.steuerId || null,
               status_taetigkeit: formData.statusTaetigkeit || null,
               kv_zusatz_rate: formData.kvZusatzRate ?? 1.7,
+              contract_start: formData.contractStart || null,
+              contract_end: formData.contractEnd || null,
+              exit_reason: formData.contractEnd ? (formData.exitReason || null) : null,
             },
           }),
         });
 
         if (!updateRes.ok) { const j = await updateRes.json(); throw new Error(j?.error ?? 'Update fehlgeschlagen'); }
 
+        const endedNow = formData.contractEnd && formData.contractEnd !== (editingUser as TeamMember).contractEnd;
         toast({
           title: "Aktualisiert",
-          description: "Mitarbeiterdaten wurden erfolgreich gespeichert.",
+          description: endedNow
+            ? `Austritt am ${fmtDate(formData.contractEnd)} eingetragen. Aus späteren Einsätzen entfernt; ab dem Folgetag keine Anmeldung mehr.`
+            : "Mitarbeiterdaten wurden erfolgreich gespeichert.",
         });
         refreshTeam();
       }
@@ -319,13 +336,16 @@ export default function TeamPage() {
       hasChurchTax: false,
       bundesland: 'ST',
       kvZusatzRate: 1.7,
+      contractStart: null,
+      contractEnd: null,
+      exitReason: null,
       password: '',
       confirmPassword: '',
     });
     setEditingUser(null);
   };
 
-  const handleEdit = (member: UserType) => {
+  const handleEdit = (member: TeamMember) => {
     if (!canManageUsers && member.role !== 'WORKER') {
       toast({
         variant: 'destructive',
@@ -354,8 +374,9 @@ export default function TeamPage() {
       return;
     }
 
+    if (!window.confirm('Konto endgültig löschen? Das geht nur bei Konten ohne Zeiten oder Abrechnungen (z. B. versehentlich angelegt). Ausgeschiedene Mitarbeiter bitte über „Austritt“ beenden.')) return;
     try {
-      // Deleting from public.users will cascade to related data.
+      // Nur Konten ohne Verlauf – der Server lehnt sonst ab (Aufbewahrungspflicht).
       // NOTE: The corresponding auth.users record must be deleted separately
       // via the Supabase dashboard or an admin API call, as client-side
       // Supabase does not expose supabase.auth.admin on the browser client.
@@ -364,15 +385,29 @@ export default function TeamPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'delete', table: 'users', filters: { id } }),
       });
-      if (!deleteRes.ok) throw new Error('delete failed');
+      if (!deleteRes.ok) {
+        const j = await deleteRes.json().catch(() => null);
+        throw new Error(j?.error ?? 'Löschen fehlgeschlagen');
+      }
       toast({ title: "Gelöscht", description: "Mitarbeiter wurde entfernt." });
       refreshTeam();
-    } catch {
-      toast({ variant: "destructive", title: "Fehler beim Löschen" });
+    } catch (e) {
+      toast({ variant: "destructive", title: "Nicht gelöscht", description: e instanceof Error ? e.message : undefined });
     }
   };
 
-  const filteredTeam = team?.filter(member => member.name.toLowerCase().includes(searchQuery.toLowerCase())) || [];
+  const today = berlinDate();
+  const counts = {
+    active: team.filter(m => employmentStatus({ contract_start: m.contractStart, contract_end: m.contractEnd }, today) !== 'ended').length,
+    ended: team.filter(m => employmentStatus({ contract_start: m.contractStart, contract_end: m.contractEnd }, today) === 'ended').length,
+  };
+  const filteredTeam = team
+    .filter(member => member.name.toLowerCase().includes(searchQuery.toLowerCase()))
+    .filter(member => {
+      if (statusFilter === 'all') return true;
+      const ended = employmentStatus({ contract_start: member.contractStart, contract_end: member.contractEnd }, today) === 'ended';
+      return statusFilter === 'ended' ? ended : !ended;
+    });
 
   return (
     <Shell userRole={effectiveRole} userName={effectiveUserName}>
@@ -470,6 +505,49 @@ export default function TeamPage() {
                 </>)}
 
                 <div className="md:col-span-2 border-t pt-4 mt-2">
+                  <h3 className="font-black text-primary uppercase text-sm tracking-widest flex items-center gap-2"><CalendarDays className="w-4 h-4"/> Beschäftigung</h3>
+                </div>
+                <div className="space-y-2">
+                  <Label>Eintrittsdatum</Label>
+                  <Input type="date" className="h-12" value={formData.contractStart || ''}
+                    onChange={e => setFormData({ ...formData, contractStart: e.target.value || null })} />
+                </div>
+                {editingUser ? (
+                  <div className="space-y-2">
+                    <Label>Austrittsdatum (letzter Arbeitstag)</Label>
+                    <div className="flex gap-2">
+                      <Input type="date" className="h-12" value={formData.contractEnd || ''} min={formData.contractStart || undefined}
+                        disabled={editingUser.id === userProfile?.id}
+                        onChange={e => setFormData({ ...formData, contractEnd: e.target.value || null })} />
+                      {formData.contractEnd ? (
+                        <Button type="button" variant="outline" className="h-12" onClick={() => setFormData({ ...formData, contractEnd: null, exitReason: null })}>Entfernen</Button>
+                      ) : (
+                        <Button type="button" variant="outline" className="h-12" disabled={editingUser.id === userProfile?.id}
+                          onClick={() => setFormData({ ...formData, contractEnd: berlinDate() })}>Heute</Button>
+                      )}
+                    </div>
+                  </div>
+                ) : <div className="hidden md:block" />}
+                {editingUser && formData.contractEnd && (
+                  <>
+                    <div className="space-y-2">
+                      <Label>Grund</Label>
+                      <Select value={formData.exitReason || ''} onValueChange={v => setFormData({ ...formData, exitReason: v })}>
+                        <SelectTrigger className="h-12"><SelectValue placeholder="Grund wählen (optional)" /></SelectTrigger>
+                        <SelectContent>{EXIT_REASONS.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                    <p className="text-xs text-muted-foreground self-end pb-2">
+                      Ab dem Tag nach dem Austritt: keine Anmeldung mehr, nicht mehr einplanbar; aus späteren Einsätzen wird der Mitarbeiter entfernt.
+                      Zeiten, Berichte und Abrechnungen bleiben erhalten.
+                    </p>
+                  </>
+                )}
+                {editingUser?.id === userProfile?.id && (
+                  <p className="md:col-span-2 text-xs text-muted-foreground">Das eigene Austrittsdatum kann nur ein anderer Administrator eintragen.</p>
+                )}
+
+                <div className="md:col-span-2 pt-4 border-t">
                   <h3 className="font-black text-primary uppercase text-sm tracking-widest flex items-center gap-2"><Euro className="w-4 h-4"/> Vertrag & Lohn</h3>
                 </div>
                 <div className="space-y-2">
@@ -576,6 +654,14 @@ export default function TeamPage() {
           <Input placeholder="Mitarbeiter suchen..." className="pl-12 h-14 bg-white rounded-2xl shadow-sm border-none font-medium" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}/>
         </div>
 
+        <Tabs value={statusFilter} onValueChange={v => setStatusFilter(v as typeof statusFilter)}>
+          <TabsList className="rounded-xl h-11">
+            <TabsTrigger value="active" className="font-bold rounded-lg">Beschäftigt ({counts.active})</TabsTrigger>
+            <TabsTrigger value="ended" className="font-bold rounded-lg">Ausgeschieden ({counts.ended})</TabsTrigger>
+            <TabsTrigger value="all" className="font-bold rounded-lg">Alle ({team.length})</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
         {isLoading ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {[1,2,3].map(i => <Card key={i} className="h-48 animate-pulse bg-white/50 border-none rounded-3xl"/>)}
@@ -583,7 +669,7 @@ export default function TeamPage() {
         ) : filteredTeam.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredTeam.map((member) => (
-              <Card key={member.id} className="border-none shadow-xl bg-white hover:scale-[1.02] transition-all rounded-3xl overflow-hidden group">
+              <Card key={member.id} className={`border-none shadow-xl bg-white hover:scale-[1.02] transition-all rounded-3xl overflow-hidden group ${employmentStatus({ contract_start: member.contractStart, contract_end: member.contractEnd }, today) === 'ended' ? 'opacity-70' : ''}`}>
                 <div className="h-1.5 w-full bg-primary/10 group-hover:bg-primary transition-colors" />
                 <CardHeader className="flex flex-row items-center gap-4 pb-2">
                   <Avatar className="w-12 h-12 shadow-md">
@@ -596,7 +682,8 @@ export default function TeamPage() {
                       <Badge variant="secondary" className="text-[9px] font-black uppercase px-2 py-0.5 bg-primary/5 text-primary border-none">
                         {member.role}
                       </Badge>
-                      {member.canLoginWithPassword && (
+                      <EmploymentBadge member={member} today={today} />
+                      {member.canLoginWithPassword && employmentStatus({ contract_start: member.contractStart, contract_end: member.contractEnd }, today) !== 'ended' && (
                         <Badge variant="outline" className="text-[9px] font-black uppercase px-2 py-0.5 border-emerald-200 text-emerald-700 bg-emerald-50">
                           Login aktiv
                         </Badge>
@@ -647,4 +734,19 @@ export default function TeamPage() {
       </div>
     </Shell>
   );
+}
+
+function EmploymentBadge({ member, today }: { member: TeamMember; today: string }) {
+  const status = employmentStatus({ contract_start: member.contractStart, contract_end: member.contractEnd }, today);
+  const cls = 'text-[9px] font-black uppercase px-2 py-0.5';
+  if (status === 'ended') {
+    return <Badge variant="outline" className={`${cls} border-gray-300 text-gray-600 bg-gray-100`} title={member.exitReason ?? undefined}>Ausgeschieden {fmtDate(member.contractEnd)}</Badge>;
+  }
+  if (status === 'leaving') {
+    return <Badge variant="outline" className={`${cls} border-amber-300 text-amber-800 bg-amber-50`} title={member.exitReason ?? undefined}>Austritt {fmtDate(member.contractEnd)}</Badge>;
+  }
+  if (status === 'upcoming') {
+    return <Badge variant="outline" className={`${cls} border-sky-300 text-sky-800 bg-sky-50`}>Eintritt {fmtDate(member.contractStart)}</Badge>;
+  }
+  return null;
 }

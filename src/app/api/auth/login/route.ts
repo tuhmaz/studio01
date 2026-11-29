@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { fmtDate } from '@/lib/employment';
 import bcrypt from 'bcryptjs';
 import sql from '@/lib/db';
 import { createSession } from '@/lib/auth-server';
@@ -69,7 +70,8 @@ export async function POST(req: NextRequest) {
     }
 
     const [user] = await sql`
-      SELECT id, company_id, name, email, password_hash, role, can_login_with_password
+      SELECT id, company_id, name, email, password_hash, role, can_login_with_password,
+             contract_end, (contract_end IS NOT NULL AND contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
       FROM public.users
       WHERE email = ${normalizedEmail}
       LIMIT 1
@@ -92,6 +94,13 @@ export async function POST(req: NextRequest) {
     }
 
     clearAttempts(key);
+    if (user.exited) {
+      // Erst nach korrektem Passwort, damit niemand Austritte abfragen kann.
+      return NextResponse.json(
+        { error: `Ihr Zugang ist beendet (Austritt am ${fmtDate(user.contract_end)}). Bitte wenden Sie sich an das Büro.` },
+        { status: 403 },
+      );
+    }
 
     await sql`UPDATE public.users SET last_login = NOW() WHERE id = ${user.id}`;
 

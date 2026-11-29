@@ -4,6 +4,9 @@ import sql, { withTenant, type Db } from '@/lib/db';
 import { getRequestSession } from '@/lib/request-context';
 import { LEAD_ROLES, TeamLeadError, assertMayRecordTime } from '@/lib/team-lead';
 import { notifyAssignmentChanges, snapshotAssignments } from '@/lib/notifications';
+import {
+  EmploymentError, assertAssignmentStaffEmployed, assertNoEmployeeHistory, normalizeContractFields, removeFromAssignmentsAfterExit,
+} from '@/lib/employment-server';
 import { hasPermission, normalizeRole, Role } from '@/lib/permissions';
 import { ALWAYS_FORBIDDEN_WRITE_FIELDS } from '@/lib/security';
 import { MediaError, externalizeWorkLogMedia } from '@/lib/media';
@@ -41,6 +44,7 @@ const TABLE_COLUMNS = {
     'bundesland', 'monthly_target_hours', 'auth_provider', 'can_login_with_password',
     'invite_id', 'last_login', 'sv_nr', 'steuer_id', 'status_taetigkeit',
     'kv_zusatz_rate', 'signature_data', 'created_at', 'updated_at',
+    'contract_start', 'contract_end', 'exit_reason',
   ]),
   work_log_entries: new Set([
     'id', 'company_id', 'time_entry_id', 'job_site_id', 'job_assignment_id',
@@ -56,22 +60,27 @@ const USER_ACCOUNTANT_COLUMNS = new Set([
   'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
   'bundesland', 'monthly_target_hours', 'sv_nr', 'steuer_id', 'status_taetigkeit',
   'kv_zusatz_rate', 'signature_data', 'last_login', 'created_at', 'updated_at',
+  'contract_start', 'contract_end', 'exit_reason',
 ]);
 const USER_MANAGER_COLUMNS = new Set([
   'id', 'company_id', 'name', 'email', 'role', 'avatar_url',
   'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
   'bundesland', 'monthly_target_hours', 'status_taetigkeit',
   'kv_zusatz_rate', 'last_login', 'created_at', 'updated_at',
+  'contract_start', 'contract_end', 'exit_reason',
 ]);
+// Teamleiter u. a.: nur, was für die Einsatzplanung nötig ist (Ein-/Austritt ohne Grund).
 const USER_DIRECTORY_COLUMNS = new Set([
   'id', 'company_id', 'name', 'email', 'role', 'avatar_url',
   'contract_type', 'status_taetigkeit', 'created_at',
+  'contract_start', 'contract_end',
 ]);
 const USER_SELF_COLUMNS = new Set([
   'id', 'company_id', 'name', 'email', 'role', 'avatar_url',
   'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
   'bundesland', 'monthly_target_hours', 'sv_nr', 'steuer_id', 'status_taetigkeit',
   'kv_zusatz_rate', 'signature_data', 'last_login', 'created_at', 'updated_at',
+  'contract_start', 'contract_end',
 ]);
 
 const COMPANY_SCOPED_TABLES = new Set<TableName>([
@@ -102,6 +111,7 @@ function err(msg: string, status = 400) {
 function safeDataError(error: unknown): { message: string; status: number } {
   if (error instanceof MediaError) return { message: error.message, status: 400 };
   if (error instanceof TeamLeadError) return { message: error.message, status: 403 };
+  if (error instanceof EmploymentError) return { message: error.message, status: 400 };
   // A database CHECK constraint rejected a value (e.g. an out-of-range setting).
   if ((error as { code?: string })?.code === '23514') return { message: 'Ungültiger Wert', status: 400 };
   const message = error instanceof Error ? error.message : String(error);
@@ -512,12 +522,16 @@ export async function POST(req: NextRequest) {
             await assertMayRecordTime(db, session, rows.map(row => row.job_assignment_id as string | null));
             rows.forEach(row => normalizeTimeEntryRow(row));
           }
-          if (table === 'users') assertRoleAssignment(rows, session);
+          if (table === 'users') {
+            assertRoleAssignment(rows, session);
+            normalizeContractFields(rows, [typeof body.filters?.id === 'string' ? body.filters.id : null], session.userId);
+          }
           if (table === 'work_log_entries') await externalizeWorkLogMedia(db, rows, session);
           const beforeInsert = table === 'job_assignments'
             ? await snapshotAssignments(db, session.companyId, rows.map(r => String(r.id ?? '')))
             : null;
           const inserted = await db`INSERT INTO ${db(table)} ${db(rows)} RETURNING *`;
+          if (beforeInsert) await assertAssignmentStaffEmployed(db, session.companyId, beforeInsert, inserted.map(r => r.id as string));
           if (beforeInsert) await notifyAssignmentChanges(db, session.companyId, beforeInsert, inserted.map(r => r.id as string), session.userId);
           return NextResponse.json({ data: inserted });
         }
@@ -530,7 +544,10 @@ export async function POST(req: NextRequest) {
             await assertMayRecordTime(db, session, rows.map(row => row.job_assignment_id as string | null));
             rows.forEach(row => normalizeTimeEntryRow(row));
           }
-          if (table === 'users') assertRoleAssignment(rows, session);
+          if (table === 'users') {
+            assertRoleAssignment(rows, session);
+            normalizeContractFields(rows, [typeof body.filters?.id === 'string' ? body.filters.id : null], session.userId);
+          }
           if (table === 'work_log_entries') await externalizeWorkLogMedia(db, rows, session);
           const updateColumns = Object.keys(rows[0]).filter(key => key !== 'id');
           // Scope the conflict update so a client can never overwrite (and thereby
@@ -552,6 +569,10 @@ export async function POST(req: NextRequest) {
             ${table === 'users' ? db`AND ${db(table)}.role <> 'CLIENT'` : db``}
             RETURNING *
           `;
+          if (beforeUpsert) await assertAssignmentStaffEmployed(db, session.companyId, beforeUpsert, upserted.map(r => r.id as string));
+          if (table === 'users' && rows.some(r => r.contract_end)) {
+            await removeFromAssignmentsAfterExit(db, session.companyId, upserted.map(r => String(r.id)));
+          }
           if (beforeUpsert) await notifyAssignmentChanges(db, session.companyId, beforeUpsert, upserted.map(r => r.id as string), session.userId);
           return NextResponse.json({ data: upserted });
         }
@@ -567,7 +588,10 @@ export async function POST(req: NextRequest) {
             await assertAssignedJobAccess(db, filters, session);
           }
           const rows = sanitizeRows(table, body.data, session);
-          if (table === 'users') assertRoleAssignment(rows, session);
+          if (table === 'users') {
+            assertRoleAssignment(rows, session);
+            normalizeContractFields(rows, [typeof body.filters?.id === 'string' ? body.filters.id : null], session.userId);
+          }
           if (table === 'time_entries') {
             assertTimeEntryStatusAllowed(rows, session);
             const target = await db`
@@ -599,6 +623,10 @@ export async function POST(req: NextRequest) {
           const updated = await db`
             UPDATE ${db(table)} SET ${db(rows[0])} WHERE ${whereClause} RETURNING *
           `;
+          if (beforeUpdate) await assertAssignmentStaffEmployed(db, session.companyId, beforeUpdate, updated.map(r => r.id as string));
+          if (table === 'users' && rows[0]?.contract_end) {
+            await removeFromAssignmentsAfterExit(db, session.companyId, updated.map(r => String(r.id)));
+          }
           if (beforeUpdate) await notifyAssignmentChanges(db, session.companyId, beforeUpdate, updated.map(r => r.id as string), session.userId);
           return NextResponse.json({ data: updated });
         }
@@ -613,6 +641,11 @@ export async function POST(req: NextRequest) {
             ? await snapshotAssignments(db, session.companyId,
                 (await db`SELECT id FROM job_assignments WHERE ${whereClause}`).map(r => r.id as string))
             : null;
+          if (table === 'users') {
+            const targets = (await db`SELECT id::text AS id FROM users WHERE ${whereClause}`).map(r => r.id as string);
+            if (targets.includes(session.userId)) throw new EmploymentError('Das eigene Konto kann nicht gelöscht werden.');
+            await assertNoEmployeeHistory(db, session.companyId, targets);
+          }
           await db`DELETE FROM ${db(table)} WHERE ${whereClause}`;
           if (beforeDelete) await notifyAssignmentChanges(db, session.companyId, beforeDelete, [], session.userId);
           return NextResponse.json({ data: null });

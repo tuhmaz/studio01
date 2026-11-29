@@ -1,5 +1,6 @@
 "use client";
 
+import { isEmployedDuring } from '@/lib/employment';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Shell } from '@/components/layout/Shell';
 import { Card, CardContent } from '@/components/ui/card';
@@ -166,8 +167,11 @@ export default function PayrollPage() {
         }),
       }).then(r => r.json());
       // Only MINIJOB workers — VOLLZEIT/MIDIJOB/TEILZEIT are NOT managed here
+      // Nur wer im Abrechnungszeitraum (teilweise) beschäftigt war – Ausgeschiedene
+      // erscheinen also noch im Monat ihres Austritts, danach nicht mehr.
       const allUsers: UserRow[] = (usersRes.data ?? []).filter(
         (u: any) => (u.role === 'WORKER' || u.role === 'LEADER') && u.contract_type === 'MINIJOB'
+          && isEmployedDuring(u, period.startDate, period.endDate)
       );
 
       // 2. Load time entries for the period
