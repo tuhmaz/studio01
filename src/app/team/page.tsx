@@ -18,7 +18,6 @@ import {
   Euro,
   Trash2,
   Edit,
-  Shield,
   Users,
   Loader2,
   Lock,
@@ -26,33 +25,15 @@ import {
   Send,
   CalendarDays
 } from 'lucide-react';
-import { User as UserType, ContractType, UserRole } from '@/lib/types';
+import { User as UserType, UserRole } from '@/lib/types';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Switch } from '@/components/ui/switch';
 import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
+import { EMPTY_PAYROLL, PayrollFields, payrollErrors, payrollFromRow, payrollToRow, type PayrollForm } from '@/components/team/PayrollFields';
 
-const BUNDESLAENDER = [
-  { code: 'BW', name: 'Baden-Württemberg', churchTax: 8 },
-  { code: 'BY', name: 'Bayern', churchTax: 8 },
-  { code: 'BE', name: 'Berlin', churchTax: 9 },
-  { code: 'BB', name: 'Brandenburg', churchTax: 9 },
-  { code: 'HB', name: 'Bremen', churchTax: 9 },
-  { code: 'HH', name: 'Hamburg', churchTax: 9 },
-  { code: 'HE', name: 'Hessen', churchTax: 9 },
-  { code: 'MV', name: 'Mecklenburg-Vorpommern', churchTax: 9 },
-  { code: 'NI', name: 'Niedersachsen', churchTax: 9 },
-  { code: 'NW', name: 'Nordrhein-Westfalen', churchTax: 9 },
-  { code: 'RP', name: 'Rheinland-Pfalz', churchTax: 9 },
-  { code: 'SL', name: 'Saarland', churchTax: 9 },
-  { code: 'SN', name: 'Sachsen', churchTax: 9 },
-  { code: 'ST', name: 'Sachsen-Anhalt', churchTax: 9 },
-  { code: 'SH', name: 'Schleswig-Holstein', churchTax: 9 },
-  { code: 'TH', name: 'Thüringen', churchTax: 9 },
-];
 const MIN_PASSWORD_LENGTH = 12;
 const MANAGED_ROLE_OPTIONS: Record<UserRole, UserRole[]> = {
   SUPER_ADMIN: ['WORKER', 'LEADER', 'ACCOUNTANT', 'MANAGER', 'ADMIN'],
@@ -65,7 +46,7 @@ const MANAGED_ROLE_OPTIONS: Record<UserRole, UserRole[]> = {
 };
 
 type Employment = { contractStart?: string | null; contractEnd?: string | null; exitReason?: string | null };
-type TeamMember = UserType & Employment;
+type TeamMember = UserType & Employment & { raw?: Record<string, any>; payType?: string; monthlySalary?: number | null };
 
 type TeamMemberFormData = Partial<UserType> & Employment & {
   password: string;
@@ -112,6 +93,9 @@ export default function TeamPage() {
   const effectiveUserName = userProfile?.name ?? 'Admin';
   const effectiveCompanyId = companyId;
   const canManageUsers = effectiveRole === 'SUPER_ADMIN' || effectiveRole === 'ADMIN';
+  // Lohnbuchhaltung pflegt Lohn-, Steuer- und Bankdaten, aber keine Konten/Rollen.
+  const canEditPayroll = canManageUsers || effectiveRole === 'ACCOUNTANT';
+  const [payroll, setPayroll] = useState<PayrollForm>({ ...EMPTY_PAYROLL });
   const allowedManagedRoles = MANAGED_ROLE_OPTIONS[effectiveRole ?? 'WORKER'] ?? ['WORKER'];
 
   const { data: teamRaw, isLoading, refresh: refreshTeam } = useQuery({
@@ -146,6 +130,9 @@ export default function TeamPage() {
       contractStart: dateOnly(row.contract_start),
       contractEnd: dateOnly(row.contract_end),
       exitReason: row.exit_reason ?? null,
+      payType: row.pay_type,
+      monthlySalary: row.monthly_salary == null ? null : Number(row.monthly_salary),
+      raw: row,
     }));
   }, [teamRaw]);
 
@@ -226,6 +213,12 @@ export default function TeamPage() {
       }
     }
 
+    const payrollProblems = canEditPayroll ? payrollErrors(payroll) : [];
+    if (payrollProblems.length) {
+      toast({ variant: 'destructive', title: 'Lohndaten prüfen', description: payrollProblems.join(' ') });
+      return;
+    }
+
     try {
       setIsSaving(true);
 
@@ -238,16 +231,11 @@ export default function TeamPage() {
             ...(useInvite ? { sendInvite: true } : { password: formData.password }),
             name: trimmedName,
             role: requestedRole,
-            hourlyRate: formData.hourlyRate ?? 15,
-            contractType: formData.contractType || 'VOLLZEIT',
-            taxClass: formData.taxClass || 1,
-            kinder: formData.kinder || 0,
-            hasChurchTax: !!formData.hasChurchTax,
-            bundesland: formData.bundesland || 'ST',
-            svNr: formData.svNr || null,
-            steuerId: formData.steuerId || null,
-            statusTaetigkeit: formData.statusTaetigkeit || null,
-            kvZusatzRate: formData.kvZusatzRate ?? 1.7,
+            hourlyRate: payroll.hourlyRate || 15,
+            contractType: payroll.contractType,
+            taxClass: payroll.taxClass || 1,
+            bundesland: payroll.bundesland || 'ST',
+            kvZusatzRate: Number(payroll.kvZusatzRate) || 2.9,
             contractStart: formData.contractStart || null,
           }),
         });
@@ -257,6 +245,17 @@ export default function TeamPage() {
             payload?.error
               ?? `Benutzerkonto konnte nicht erstellt werden (HTTP ${response.status}).`,
           );
+        }
+
+        if (payload?.userId) {
+          const extra = await fetch('/api/data', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'update', table: 'users', filters: { id: payload.userId }, data: payrollToRow(payroll) }),
+          });
+          if (!extra.ok) {
+            const j = await extra.json().catch(() => null);
+            toast({ variant: 'destructive', title: 'Konto angelegt – Lohndaten nicht gespeichert', description: j?.error });
+          }
         }
 
         if (payload?.inviteError) {
@@ -279,23 +278,14 @@ export default function TeamPage() {
             action: 'update',
             table: 'users',
             filters: { id: editingUser.id },
-            data: {
+            data: canManageUsers ? {
               name: trimmedName,
               role: requestedRole,
-              hourly_rate: formData.hourlyRate || 15,
-              contract_type: formData.contractType || 'VOLLZEIT',
-              tax_class: formData.taxClass || 1,
-              kinder: formData.kinder || 0,
-              has_church_tax: !!formData.hasChurchTax,
-              bundesland: formData.bundesland || 'ST',
-              sv_nr: formData.svNr || null,
-              steuer_id: formData.steuerId || null,
-              status_taetigkeit: formData.statusTaetigkeit || null,
-              kv_zusatz_rate: formData.kvZusatzRate ?? 1.7,
+              ...payrollToRow(payroll),
               contract_start: formData.contractStart || null,
               contract_end: formData.contractEnd || null,
               exit_reason: formData.contractEnd ? (formData.exitReason || null) : null,
-            },
+            } : payrollToRow(payroll),
           }),
         });
 
@@ -342,11 +332,12 @@ export default function TeamPage() {
       password: '',
       confirmPassword: '',
     });
+    setPayroll({ ...EMPTY_PAYROLL });
     setEditingUser(null);
   };
 
   const handleEdit = (member: TeamMember) => {
-    if (!canManageUsers && member.role !== 'WORKER') {
+    if (!canManageUsers && (member.role !== 'WORKER' && effectiveRole !== 'ACCOUNTANT')) {
       toast({
         variant: 'destructive',
         title: 'Kein Zugriff',
@@ -365,6 +356,7 @@ export default function TeamPage() {
       password: '',
       confirmPassword: '',
     });
+    setPayroll(payrollFromRow(member.raw));
     setIsDialogOpen(true);
   };
 
@@ -548,92 +540,13 @@ export default function TeamPage() {
                 )}
 
                 <div className="md:col-span-2 pt-4 border-t">
-                  <h3 className="font-black text-primary uppercase text-sm tracking-widest flex items-center gap-2"><Euro className="w-4 h-4"/> Vertrag & Lohn</h3>
+                  <h3 className="font-black text-primary uppercase text-sm tracking-widest flex items-center gap-2"><Euro className="w-4 h-4"/> Lohnabrechnung</h3>
+                  <p className="text-xs text-muted-foreground mt-1">Grundlage für Entgeltabrechnung und Lohnzettel. Nur für Administration und Lohnbuchhaltung sichtbar.</p>
                 </div>
-                <div className="space-y-2">
-                  <Label>Anstellungsart</Label>
-                  <Select value={formData.contractType || 'VOLLZEIT'} onValueChange={(val: ContractType) => setFormData({...formData, contractType: val})}>
-                    <SelectTrigger className="h-12"><SelectValue/></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="MINIJOB">Minijob (bis 603€)</SelectItem>
-                      <SelectItem value="MIDIJOB">Midijob (603€ - 2.000€)</SelectItem>
-                      <SelectItem value="VOLLZEIT">Vollzeit</SelectItem>
-                      <SelectItem value="TEILZEIT">Teilzeit</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Stundenlohn (Brutto)</Label>
-                  <div className="relative">
-                    <Euro className="absolute left-3 top-4 h-4 w-4 text-muted-foreground" />
-                    <Input className="pl-9 h-12" type="number" step="0.50" value={formData.hourlyRate ?? 15} onChange={e => setFormData({...formData, hourlyRate: parseFloat(e.target.value) || 0})} />
-                  </div>
-                </div>
-
-                <div className="md:col-span-2 border-t pt-4 mt-2">
-                  <h3 className="font-black text-primary uppercase text-sm tracking-widest flex items-center gap-2"><Shield className="w-4 h-4"/> Steuerdaten</h3>
-                </div>
-                <div className="space-y-2">
-                  <Label>Lohnsteuerklasse</Label>
-                  <Select value={String(formData.taxClass || 1)} onValueChange={(val) => setFormData({...formData, taxClass: parseInt(val, 10) as 1 | 2 | 3 | 4 | 5 | 6})}>
-                    <SelectTrigger className="h-12"><SelectValue/></SelectTrigger>
-                    <SelectContent>
-                      {[1,2,3,4,5,6].map(c => <SelectItem key={c} value={String(c)}>Steuerklasse {c}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Kinderfreibeträge</Label>
-                  <Input type="number" className="h-12" value={formData.kinder ?? 0} onChange={e => setFormData({...formData, kinder: parseInt(e.target.value || '0', 10) || 0})} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Bundesland</Label>
-                  <Select value={formData.bundesland || 'ST'} onValueChange={(val) => setFormData({...formData, bundesland: val})}>
-                    <SelectTrigger className="h-12"><SelectValue/></SelectTrigger>
-                    <SelectContent>
-                      {BUNDESLAENDER.map((bundesland) => (
-                        <SelectItem key={bundesland.code} value={bundesland.code}>
-                          {bundesland.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex items-center justify-between p-4 bg-muted/30 rounded-2xl border md:col-span-2">
-                  <div className="space-y-1">
-                    <Label className="font-black">Kirchensteuerpflichtig</Label>
-                    <p className="text-[10px] text-muted-foreground uppercase font-bold">9% Kirchensteuer in Sachsen-Anhalt</p>
-                  </div>
-                  <Switch checked={!!formData.hasChurchTax} onCheckedChange={(val) => setFormData({...formData, hasChurchTax: val})} />
-                </div>
-                <div className="space-y-2">
-                  <Label>KV-Zusatzbeitrag (%)</Label>
-                  <p className="text-[10px] text-muted-foreground font-bold uppercase">Zusatzbeitrag der Krankenkasse (z.B. 1.20 TK · 1.70 DAK · 1.90 Barmer)</p>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="5"
-                    className="h-12"
-                    value={formData.kvZusatzRate ?? 1.7}
-                    onChange={e => setFormData({...formData, kvZusatzRate: parseFloat(e.target.value) || 0})}
-                  />
-                </div>
-
-                <div className="md:col-span-2 border-t pt-4 mt-2">
-                  <h3 className="font-black text-primary uppercase text-sm tracking-widest flex items-center gap-2"><UserPlus className="w-4 h-4"/> Erweiterte Mitarbeiterdaten</h3>
-                </div>
-                <div className="space-y-2">
-                  <Label>SV-Nr. (Sozialversicherungsnummer)</Label>
-                  <Input placeholder="z.B. 12 345678 9 0" value={formData.svNr || ''} onChange={e => setFormData({...formData, svNr: e.target.value})} className="h-12"/>
-                </div>
-                <div className="space-y-2">
-                  <Label>Steuer-ID</Label>
-                  <Input placeholder="11-stellige Nummer" value={formData.steuerId || ''} onChange={e => setFormData({...formData, steuerId: e.target.value})} className="h-12"/>
-                </div>
-                <div className="md:col-span-2 space-y-2">
-                  <Label>Status / Tätigkeit</Label>
-                  <Input placeholder="z.B. Gebäudereiniger, Hausmeister" value={formData.statusTaetigkeit || ''} onChange={e => setFormData({...formData, statusTaetigkeit: e.target.value})} className="h-12"/>
+                <div className="md:col-span-2">
+                  {canEditPayroll
+                    ? <PayrollFields value={payroll} onChange={setPayroll} />
+                    : <p className="text-sm text-muted-foreground">Lohndaten pflegt die Administration bzw. Lohnbuchhaltung.</p>}
                 </div>
 
               </div>
@@ -708,8 +621,12 @@ export default function TeamPage() {
                 <CardContent className="space-y-4 pt-2">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="p-3 bg-gray-50 rounded-2xl border border-transparent hover:border-primary/10 transition-colors">
-                      <p className="text-[9px] font-black uppercase text-muted-foreground mb-1">Stundensatz</p>
-                      <p className="text-sm font-black text-primary">{member.hourlyRate ? Number(member.hourlyRate).toFixed(2) : '-'} €</p>
+                      <p className="text-[9px] font-black uppercase text-muted-foreground mb-1">{member.payType === 'MONTHLY' ? 'Monatsgehalt' : 'Stundensatz'}</p>
+                      <p className="text-sm font-black text-primary">
+                        {member.payType === 'MONTHLY'
+                          ? (member.monthlySalary ? `${member.monthlySalary.toLocaleString('de-DE', { minimumFractionDigits: 2 })} €` : '-')
+                          : `${member.hourlyRate ? Number(member.hourlyRate).toFixed(2) : '-'} €`}
+                      </p>
                     </div>
                     <div className="p-3 bg-gray-50 rounded-2xl border border-transparent hover:border-primary/10 transition-colors">
                       <p className="text-[9px] font-black uppercase text-muted-foreground mb-1">Vertrag</p>

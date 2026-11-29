@@ -11,9 +11,23 @@ import {
 import { hasPermission, normalizeRole, Role } from '@/lib/permissions';
 import { ALWAYS_FORBIDDEN_WRITE_FIELDS } from '@/lib/security';
 import { MediaError, externalizeWorkLogMedia } from '@/lib/media';
+import { isValidBic, isValidIban, normalizeIban, normalizeSvNr } from '@/lib/payroll/validate';
 
 type FilterValue = string | number | boolean | null;
 type Filters = Record<string, FilterValue>;
+
+// Lohn- und Personalstammdaten: nur Admin, Lohnbuchhaltung und die Person selbst.
+const PAYROLL_USER_COLUMNS = [
+  'personal_nr', 'birth_date', 'street', 'postal_code', 'city', 'pay_type', 'monthly_salary',
+  'weekly_hours', 'kinderfreibetraege', 'pv_kinder', 'pv_elternschaft', 'konfession', 'krankenkasse',
+  'kv_art', 'pkv_beitrag', 'minijob_rv_befreit', 'payment_method', 'iban', 'bic', 'account_holder',
+  'zeitkonto_start_minutes',
+] as const;
+// Was die Lohnbuchhaltung (payroll.manage) auch ohne users.update ändern darf.
+const PAYROLL_WRITABLE_USER_COLUMNS = new Set<string>([
+  ...PAYROLL_USER_COLUMNS, 'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
+  'bundesland', 'monthly_target_hours', 'sv_nr', 'steuer_id', 'status_taetigkeit', 'kv_zusatz_rate',
+]);
 
 const TABLE_COLUMNS = {
   account_invites: new Set(['id', 'company_id', 'email', 'role', 'created_by', 'created_at']),
@@ -22,6 +36,8 @@ const TABLE_COLUMNS = {
     'phone', 'email', 'website', 'logo_data', 'created_at',
     'hq_lat', 'hq_lng', 'remote_threshold_km', 'remote_bonus_minutes',
     'winter_auto_plan', 'winter_plan_min_temp_c', 'portal_show_worker_names',
+    'betriebsnummer', 'payroll_u1_rate', 'payroll_u2_rate', 'payroll_overtime_pct',
+    'payroll_iban', 'payroll_bic', 'payroll_account_holder',
   ]),
   job_assignments: new Set([
     'id', 'company_id', 'job_site_id', 'title', 'scheduled_date', 'status',
@@ -46,6 +62,7 @@ const TABLE_COLUMNS = {
     'invite_id', 'last_login', 'sv_nr', 'steuer_id', 'status_taetigkeit',
     'kv_zusatz_rate', 'signature_data', 'created_at', 'updated_at',
     'contract_start', 'contract_end', 'exit_reason',
+    ...PAYROLL_USER_COLUMNS,
   ]),
   work_log_entries: new Set([
     'id', 'company_id', 'time_entry_id', 'job_site_id', 'job_assignment_id',
@@ -61,14 +78,14 @@ const USER_ACCOUNTANT_COLUMNS = new Set([
   'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
   'bundesland', 'monthly_target_hours', 'sv_nr', 'steuer_id', 'status_taetigkeit',
   'kv_zusatz_rate', 'signature_data', 'last_login', 'created_at', 'updated_at',
-  'contract_start', 'contract_end', 'exit_reason',
+  'contract_start', 'contract_end', 'exit_reason', ...PAYROLL_USER_COLUMNS,
 ]);
 const USER_MANAGER_COLUMNS = new Set([
   'id', 'company_id', 'name', 'email', 'role', 'avatar_url',
   'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
   'bundesland', 'monthly_target_hours', 'status_taetigkeit',
   'kv_zusatz_rate', 'last_login', 'created_at', 'updated_at',
-  'contract_start', 'contract_end', 'exit_reason',
+  'contract_start', 'contract_end', 'exit_reason', 'pay_type', 'weekly_hours',
 ]);
 // Teamleiter u. a.: nur, was für die Einsatzplanung nötig ist (Ein-/Austritt ohne Grund).
 const USER_DIRECTORY_COLUMNS = new Set([
@@ -81,7 +98,7 @@ const USER_SELF_COLUMNS = new Set([
   'hourly_rate', 'contract_type', 'tax_class', 'kinder', 'has_church_tax',
   'bundesland', 'monthly_target_hours', 'sv_nr', 'steuer_id', 'status_taetigkeit',
   'kv_zusatz_rate', 'signature_data', 'last_login', 'created_at', 'updated_at',
-  'contract_start', 'contract_end',
+  'contract_start', 'contract_end', ...PAYROLL_USER_COLUMNS,
 ]);
 
 const COMPANY_SCOPED_TABLES = new Set<TableName>([
@@ -107,6 +124,41 @@ const ASSIGNABLE_ROLES = new Set<Role>(['ADMIN', 'MANAGER', 'ACCOUNTANT', 'LEADE
 
 const WRITE_ACTIONS = new Set(['insert', 'upsert', 'update', 'delete']);
 
+class PayrollFieldError extends Error {}
+
+/** Lohnstammdaten serverseitig prüfen und vereinheitlichen. */
+function normalizePayrollFields(row: Record<string, unknown>) {
+  const blankToNull = (k: string) => { if (k in row && (row[k] === '' || row[k] === undefined)) row[k] = null; };
+  ['iban', 'bic', 'account_holder', 'krankenkasse', 'konfession', 'personal_nr', 'street', 'postal_code',
+    'city', 'birth_date', 'monthly_salary', 'weekly_hours', 'pkv_beitrag', 'sv_nr', 'steuer_id'].forEach(blankToNull);
+  if (row.iban != null) {
+    const iban = normalizeIban(String(row.iban));
+    if (!isValidIban(iban)) throw new PayrollFieldError('Ungültige IBAN (Prüfsumme stimmt nicht).');
+    row.iban = iban;
+  }
+  if (row.bic != null) {
+    const bic = String(row.bic).replace(/\s+/g, '').toUpperCase();
+    if (!isValidBic(bic)) throw new PayrollFieldError('Ungültige BIC.');
+    row.bic = bic;
+  }
+  if (row.sv_nr != null) row.sv_nr = normalizeSvNr(String(row.sv_nr));
+  if (row.steuer_id != null) row.steuer_id = String(row.steuer_id).replace(/\s+/g, '');
+  if (row.steuer_id != null && !/^\d{11}$/.test(String(row.steuer_id))) {
+    throw new PayrollFieldError('Die Steuer-ID hat 11 Ziffern.');
+  }
+  if ('kinderfreibetraege' in row && row.kinderfreibetraege != null) {
+    const k = Number(row.kinderfreibetraege);
+    if (!Number.isFinite(k) || k < 0 || k > 20 || Math.round(k * 2) !== k * 2) {
+      throw new PayrollFieldError('Kinderfreibeträge nur in Schritten von 0,5.');
+    }
+  }
+  if (row.pay_type === 'MONTHLY' && 'monthly_salary' in row && !(Number(row.monthly_salary) > 0)) {
+    throw new PayrollFieldError('Bitte ein Monatsgehalt angeben.');
+  }
+  // Kirchensteuerpflicht ergibt sich aus der Konfession.
+  if ('konfession' in row) row.has_church_tax = !!row.konfession;
+}
+
 function err(msg: string, status = 400) {
   return NextResponse.json({ error: msg }, { status });
 }
@@ -116,10 +168,11 @@ function safeDataError(error: unknown): { message: string; status: number } {
   if (error instanceof TeamLeadError) return { message: error.message, status: 403 };
   if (error instanceof EmploymentError) return { message: error.message, status: 400 };
   if (error instanceof BillingError) return { message: error.message, status: error.status };
+  if (error instanceof PayrollFieldError) return { message: error.message, status: 400 };
   // A database CHECK constraint rejected a value (e.g. an out-of-range setting).
   if ((error as { code?: string })?.code === '23514') return { message: 'Ungültiger Wert', status: 400 };
   const message = error instanceof Error ? error.message : String(error);
-  if (message === 'Keine Berechtigung') return { message, status: 403 };
+  if (message === 'Keine Berechtigung' || message.startsWith('Keine Berechtigung fuer Spalte')) return { message: 'Keine Berechtigung', status: 403 };
   if (
     message === 'select must be a string' ||
     message === 'data must be an object' ||
@@ -253,6 +306,10 @@ function canWrite(table: TableName, action: string, data: unknown, session: Sess
     if (action === 'insert') return hasPermission(session, 'users.create');
     if (action === 'delete') return hasPermission(session, 'users.delete');
     if (hasPermission(session, 'users.update')) return true;
+    if (action === 'update' && hasPermission(session, 'payroll.manage') && !!data && typeof data === 'object'
+        && !Array.isArray(data) && onlyColumns(data as Record<string, unknown>, PAYROLL_WRITABLE_USER_COLUMNS)) {
+      return true;
+    }
   }
   if (table === 'job_sites') return hasPermission(session, 'job_sites.manage');
   if (table === 'job_assignments' && hasPermission(session, 'assignments.manage')) return true;
@@ -327,6 +384,12 @@ function sanitizeRows(table: TableName, data: unknown, session: SessionPayload) 
     }
     if (role === 'WORKER' && (table === 'time_entries' || table === 'work_log_entries')) {
       clean.employee_id = session.userId;
+    }
+    if (table === 'users') normalizePayrollFields(clean);
+    if (table === 'companies' && clean.payroll_iban) {
+      const iban = normalizeIban(String(clean.payroll_iban));
+      if (!isValidIban(iban)) throw new PayrollFieldError('Ungültige IBAN des Firmenkontos.');
+      clean.payroll_iban = iban;
     }
     if ((role === 'LEADER' || role === 'WORKER') && table === 'job_assignments' && !clean.created_by) {
       clean.created_by = session.userId;
