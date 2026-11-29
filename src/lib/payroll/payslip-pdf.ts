@@ -8,6 +8,7 @@ import autoTable from 'jspdf-autotable';
 import type { PayslipSnapshot } from './service';
 import { KONFESSIONEN } from './params';
 import { maskIban } from './validate';
+import { pdfText, embedPdfFont } from '../pdf-fonts';
 
 export interface PayslipPdf { blob: Blob; filename: string }
 
@@ -33,9 +34,11 @@ export interface PayslipPdfOptions {
   finalizedAt?: string | null;
 }
 
-export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): PayslipPdf {
+export async function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Promise<PayslipPdf> {
   const { calc: c, employee: e, company } = s;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const font = await embedPdfFont(doc);
+  const t = (v: string | null | undefined) => pdfText(v, font);
   const monthLabel = `${MONTHS[c.month - 1]} ${c.year}`;
   const notFinal = opts.status !== 'FINAL';
 
@@ -47,28 +50,28 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
       x0 = M + 19;
     } catch { /* ohne Logo */ }
   }
-  doc.setTextColor(...PRIMARY).setFont('helvetica', 'bold').setFontSize(11);
-  doc.text(company.name, x0, 15);
-  doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(...MUTED);
+  doc.setTextColor(...PRIMARY).setFont(font, 'bold').setFontSize(11);
+  doc.text(t(company.name), x0, 15);
+  doc.setFont(font, 'normal').setFontSize(8).setTextColor(...MUTED);
   const compAddr = [company.address, [company.postalCode, company.city].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-  if (compAddr) doc.text(compAddr, x0, 20);
+  if (compAddr) doc.text(t(compAddr), x0, 20);
   const ids = [company.betriebsnummer && `Betriebsnr. ${company.betriebsnummer}`, company.taxNumber && `St.-Nr. ${company.taxNumber}`].filter(Boolean).join(' · ');
   if (ids) doc.text(ids, x0, 24);
 
-  doc.setTextColor(...PRIMARY).setFont('helvetica', 'bold').setFontSize(14);
+  doc.setTextColor(...PRIMARY).setFont(font, 'bold').setFontSize(14);
   doc.text('Entgeltabrechnung', W - M, 15, { align: 'right' });
   doc.setFontSize(11).text(monthLabel, W - M, 21, { align: 'right' });
-  doc.setFont('helvetica', 'normal').setFontSize(7).setTextColor(...MUTED);
+  doc.setFont(font, 'normal').setFontSize(7).setTextColor(...MUTED);
   doc.text('Bescheinigung nach § 108 Absatz 3 Satz 1 der Gewerbeordnung', W - M, 26, { align: 'right' });
   if ((opts.version ?? 1) > 1) doc.text(`Korrekturabrechnung · Version ${opts.version}`, W - M, 30, { align: 'right' });
 
   doc.setDrawColor(...PRIMARY).setLineWidth(0.6).line(M, 33, W - M, 33);
 
   // ── Anschrift Beschäftigte(r) (Fensterposition DIN 5008) ───────────────────
-  doc.setFont('helvetica', 'normal').setFontSize(6.5).setTextColor(...MUTED);
-  doc.text([company.name, compAddr].filter(Boolean).join(' · ').slice(0, 95), M, 44);
+  doc.setFont(font, 'normal').setFontSize(6.5).setTextColor(...MUTED);
+  doc.text(t([company.name, compAddr].filter(Boolean).join(' · ')).slice(0, 95), M, 44);
   doc.setFontSize(10).setTextColor(20, 20, 20);
-  const addr = [e.name, e.street, [e.postalCode, e.city].filter(Boolean).join(' ')].filter(Boolean) as string[];
+  const addr = [e.name, e.street, [e.postalCode, e.city].filter(Boolean).join(' ')].filter(Boolean).map(v => t(v));
   doc.text(addr, M, 50);
 
   // ── Stammdaten (EBV § 1 Abs. 1) ────────────────────────────────────────────
@@ -86,7 +89,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
     ['Steuer-ID', e.steuerId || '—'],
     ['Eintritt', dmy(e.contractStart)],
     ['Austritt', e.contractEnd && e.contractEnd <= c.employed.to ? dmy(e.contractEnd) : '—'],
-    ['Tätigkeit', e.statusTaetigkeit || '—'],
+    ['Tätigkeit', t(e.statusTaetigkeit) || '—'],
     ['Beschäftigung', beschaeftigung],
   ];
   const right: [string, string][] = [
@@ -95,7 +98,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
     ['Steuerklasse', c.category === 'MINIJOB' ? 'Pauschalsteuer 2 % (Arbeitgeber)' : String(['I', 'II', 'III', 'IV', 'V', 'VI'][c.steuer.klasse - 1])],
     ['Kinderfreibeträge', c.steuer.kinderfreibetraege.toLocaleString('de-DE')],
     ['Konfession', konf],
-    ['Einzugsstelle', c.einzugsstelle],
+    ['Einzugsstelle', t(c.einzugsstelle)],
     ['Beitragsgruppe / PGR', `${c.beitragsgruppe} / ${c.personengruppe}`],
     ['PV-Kennzeichen', pvKz],
   ];
@@ -105,7 +108,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
     margin: { left: M, right: M + CW / 2 + 2 },
     body: left,
     theme: 'plain',
-    styles: { fontSize: 7.6, cellPadding: 0.8, textColor: [30, 30, 30] },
+    styles: { font, fontSize: 7.6, cellPadding: 0.8, textColor: [30, 30, 30] },
     columnStyles: { 0: { textColor: MUTED, cellWidth: 32 } },
   });
   const leftEnd = (doc as any).lastAutoTable.finalY as number;
@@ -114,11 +117,11 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
     margin: { left: M + CW / 2 + 2, right: M },
     body: right,
     theme: 'plain',
-    styles: { fontSize: 7.6, cellPadding: 0.8, textColor: [30, 30, 30] },
+    styles: { font, fontSize: 7.6, cellPadding: 0.8, textColor: [30, 30, 30] },
     columnStyles: { 0: { textColor: MUTED, cellWidth: 34 } },
   });
   let y = Math.max(leftEnd, (doc as any).lastAutoTable.finalY as number) + 3;
-  doc.setFont('helvetica', 'normal').setFontSize(7).setTextColor(...MUTED);
+  doc.setFont(font, 'normal').setFontSize(7).setTextColor(...MUTED);
   doc.text(`Zeiterfassung ${dmy(s.workWindow.from)} – ${dmy(s.workWindow.to)} · gearbeitet ${hrs(c.hours.worked)} · vergütet ${hrs(c.hours.paid)}`, M, y);
   y += 4;
 
@@ -129,7 +132,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
     margin: { left: M, right: M },
     head: [[head('Bezüge'), head('Menge'), head('Satz'), head('St'), head('SV'), head('lfd./einm.'), { ...head('Betrag'), styles: { ...head('Betrag').styles, halign: 'right' as const } }]],
     body: c.lines.map(l => [
-      l.label,
+      t(l.label),
       l.quantity != null ? `${num(l.quantity)} Std.` : '',
       l.rate != null ? eur(l.rate) : '',
       l.steuerpflichtig ? 'L' : 'F',
@@ -138,7 +141,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
       { content: eur(l.amount), styles: { halign: 'right' as const } },
     ]),
     foot: [[{ content: 'Gesamtbrutto', colSpan: 6, styles: { fontStyle: 'bold' as const } }, { content: eur(c.gesamtbrutto), styles: { halign: 'right' as const, fontStyle: 'bold' as const } }]],
-    styles: { fontSize: 8, cellPadding: 1.4, lineColor: LINE, lineWidth: 0.1 },
+    styles: { font, fontSize: 8, cellPadding: 1.4, lineColor: LINE, lineWidth: 0.1 },
     footStyles: { fillColor: [238, 242, 247], textColor: [20, 20, 20] },
     columnStyles: { 0: { cellWidth: 62 }, 3: { halign: 'center', cellWidth: 9 }, 4: { halign: 'center', cellWidth: 9 } },
   });
@@ -153,7 +156,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
   if (c.uebergang) bases.push(['Beitragspflichtige Einnahme AN (Übergangsbereich)', eur(c.uebergang.beArbeitnehmer)]);
   autoTable(doc, {
     startY: y, margin: { left: M, right: M }, body: bases, theme: 'plain',
-    styles: { fontSize: 7.8, cellPadding: 0.9 }, columnStyles: { 0: { textColor: MUTED }, 1: { halign: 'right' } },
+    styles: { font, fontSize: 7.8, cellPadding: 0.9 }, columnStyles: { 0: { textColor: MUTED }, 1: { halign: 'right' } },
   });
   y = (doc as any).lastAutoTable.finalY + 3;
 
@@ -182,7 +185,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
       { content: 'Nettobezug', colSpan: 2, styles: { fontStyle: 'bold' as const } },
       { content: eur(c.netto), styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
     ]],
-    styles: { fontSize: 8, cellPadding: 1.4, lineColor: LINE, lineWidth: 0.1 },
+    styles: { font, fontSize: 8, cellPadding: 1.4, lineColor: LINE, lineWidth: 0.1 },
     footStyles: { fillColor: [238, 242, 247], textColor: [20, 20, 20] },
     columnStyles: { 0: { cellWidth: 62 } },
   });
@@ -193,19 +196,19 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
   if (c.pkvZuschuss > 0) pay.push(['+ Arbeitgeberzuschuss private Kranken-/Pflegeversicherung (steuerfrei)', eur(c.pkvZuschuss)]);
   autoTable(doc, {
     startY: y, margin: { left: M, right: M }, body: pay, theme: 'plain',
-    styles: { fontSize: 7.8, cellPadding: 0.9 }, columnStyles: { 1: { halign: 'right' } },
+    styles: { font, fontSize: 7.8, cellPadding: 0.9 }, columnStyles: { 1: { halign: 'right' } },
   });
   y = (pay.length ? (doc as any).lastAutoTable.finalY : y) + 1;
   doc.setFillColor(...PRIMARY).rect(M, y, CW, 10, 'F');
-  doc.setTextColor(255).setFont('helvetica', 'bold').setFontSize(10);
+  doc.setTextColor(255).setFont(font, 'bold').setFontSize(10);
   doc.text('Auszahlungsbetrag', M + 3, y + 6.5);
   doc.text(eur(c.auszahlung), W - M - 3, y + 6.5, { align: 'right' });
   y += 14;
-  doc.setFont('helvetica', 'normal').setFontSize(7.6).setTextColor(40, 40, 40);
+  doc.setFont(font, 'normal').setFontSize(7.6).setTextColor(40, 40, 40);
   doc.text(
     e.paymentMethod === 'BAR'
       ? 'Zahlungsart: Barauszahlung gegen Quittung'
-      : `Überweisung an ${e.accountHolder || e.name} · IBAN ${e.iban ? maskIban(e.iban) : '— fehlt —'}`,
+      : `Überweisung an ${t(e.accountHolder || e.name)} · IBAN ${e.iban ? maskIban(e.iban) : '— fehlt —'}`,
     M, y,
   );
   y += 5;
@@ -238,7 +241,7 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
     startY: y, margin: { left: M, right: M + CW / 2 },
     head: [[{ content: 'Arbeitgeberanteile (nachrichtlich)', colSpan: 2, styles: { fillColor: [238, 242, 247], textColor: PRIMARY, fontStyle: 'bold' } }]],
     body: agRows, theme: 'plain',
-    styles: { fontSize: 7.2, cellPadding: 0.8, textColor: MUTED }, columnStyles: { 1: { halign: 'right' } },
+    styles: { font, fontSize: 7.2, cellPadding: 0.8, textColor: MUTED }, columnStyles: { 1: { halign: 'right' } },
   });
 
   // ── Hinweise / Fußzeile ────────────────────────────────────────────────────
@@ -256,14 +259,14 @@ export function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOptions): Pa
   );
   doc.text(
     opts.status === 'FINAL'
-      ? `Abgeschlossen am ${opts.finalizedAt ? new Date(opts.finalizedAt).toLocaleDateString('de-DE') : '—'} · ${company.name}`
+      ? `Abgeschlossen am ${opts.finalizedAt ? new Date(opts.finalizedAt).toLocaleDateString('de-DE') : '—'} · ${t(company.name)}`
       : 'Nicht abgeschlossen – Vorschau',
     M, 288,
   );
 
   if (notFinal) {
     doc.setTextColor(225, 70, 70);
-    doc.setFont('helvetica', 'bold').setFontSize(60);
+    doc.setFont(font, 'bold').setFontSize(60);
     const gs = (doc as any).GState ? new (doc as any).GState({ opacity: 0.12 }) : null;
     if (gs) (doc as any).setGState(gs);
     doc.text(opts.status === 'SUPERSEDED' ? 'ERSETZT' : 'ENTWURF', W / 2, 170, { align: 'center', angle: 35 });

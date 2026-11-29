@@ -4,6 +4,7 @@
  */
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { embedPdfFont } from '@/lib/pdf-fonts';
 import {
   itemStatusText,
   fmtReportDate,
@@ -39,33 +40,34 @@ export interface LeistungsnachweisPdf {
 /** Erstellt das PDF (für Vorschau und Download). */
 export async function buildLeistungsnachweisPdf(report: LeistungsnachweisReport, monthLabel: string): Promise<LeistungsnachweisPdf> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const font = await embedPdfFont(doc);
   const M = 14;
   const W = doc.internal.pageSize.getWidth();
   const { company, site, totals, showWorkerNames } = report;
   doc.setProperties({ title: `Leistungsnachweis ${site.name} – ${monthLabel}`, author: company.name, creator: 'Hausmeister Pro' });
 
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+  doc.setFont(font, 'bold'); doc.setFontSize(16);
   doc.text('Leistungsnachweis', M, 18);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.setFont(font, 'normal'); doc.setFontSize(10);
   doc.text(monthLabel, W - M, 18, { align: 'right' });
   doc.setFontSize(9);
   doc.text(`Objekt: ${site.name} — ${[site.address, [site.postalCode, site.city].filter(Boolean).join(' ')].filter(Boolean).join(', ')}`, M, 26);
   doc.text(`Dienstleister: ${[company.name, [company.address, [company.postal_code, company.city].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(' — ')}`, M, 31);
 
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+  doc.setFont(font, 'bold'); doc.setFontSize(11);
   doc.text(
     totals.planned
       ? `${totals.done} von ${totals.planned} Leistungen erbracht (${totals.compliancePercent?.toLocaleString('de-DE')} %)`
       : 'Keine geplanten Leistungen im Zeitraum',
     M, 41,
   );
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  doc.setFont(font, 'normal'); doc.setFontSize(9);
   doc.text(`${totals.visits} Einsätze · ${totals.notPossible} nicht möglich · ${totals.open} ohne Rückmeldung`, M, 46);
 
   let startY = 52;
   // Jahresbericht: erst die Übersicht je Monat, dann die Einzelnachweise.
   if (isYearPeriod(report.month) && report.byMonth.length) {
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+    doc.setFont(font, 'bold'); doc.setFontSize(10);
     doc.text('Übersicht je Monat', M, startY);
     autoTable(doc, {
       startY: startY + 3,
@@ -79,7 +81,7 @@ export async function buildLeistungsnachweisPdf(report: LeistungsnachweisReport,
           totals.compliancePercent == null ? '—' : `${totals.compliancePercent.toLocaleString('de-DE')} %`],
       ],
       margin: { left: M, right: M },
-      styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.8, lineColor: [220, 224, 230], lineWidth: 0.15 },
+      styles: { font, fontSize: 8.5, cellPadding: 1.8, lineColor: [220, 224, 230], lineWidth: 0.15 },
       headStyles: { fillColor: [15, 40, 80], textColor: 255, fontStyle: 'bold' },
       columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
       didParseCell: data => {
@@ -87,7 +89,7 @@ export async function buildLeistungsnachweisPdf(report: LeistungsnachweisReport,
       },
     });
     doc.addPage();
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.setFont(font, 'bold'); doc.setFontSize(12);
     doc.text('Einzelnachweise', M, 18);
     startY = 24;
   }
@@ -112,7 +114,7 @@ export async function buildLeistungsnachweisPdf(report: LeistungsnachweisReport,
     head: [head],
     body,
     margin: { left: M, right: M },
-    styles: { font: 'helvetica', fontSize: 8, cellPadding: 1.6, overflow: 'linebreak', lineColor: [220, 224, 230], lineWidth: 0.15 },
+    styles: { font, fontSize: 8, cellPadding: 1.6, overflow: 'linebreak', lineColor: [220, 224, 230], lineWidth: 0.15 },
     headStyles: { fillColor: [15, 40, 80], textColor: 255, fontStyle: 'bold' },
     didParseCell: data => {
       if (data.section === 'body' && data.column.index === statusColumn) {
@@ -129,17 +131,17 @@ export async function buildLeistungsnachweisPdf(report: LeistungsnachweisReport,
   const shown = photos.slice(0, MAX_PDF_PHOTOS);
   if (shown.length) {
     doc.addPage();
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.setFont(font, 'bold'); doc.setFontSize(12);
     doc.text('Fotodokumentation', M, 18);
     let y = 26;
     const imgW = (W - 2 * M - 6) / 2;
     const imgH = imgW * 0.66;
     for (const p of shown) {
       if (y + imgH + 10 > doc.internal.pageSize.getHeight() - 12) { doc.addPage(); y = 18; }
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+      doc.setFont(font, 'bold'); doc.setFontSize(8.5);
       doc.text(`${fmtReportDate(p.date)} — ${p.label}`, M, y);
       const [before, after] = await Promise.all([p.before ? toDataUrl(p.before) : null, p.after ? toDataUrl(p.after) : null]);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+      doc.setFont(font, 'normal'); doc.setFontSize(7.5);
       for (const [i, img] of [before, after].entries()) {
         const x = M + i * (imgW + 6);
         doc.text(i === 0 ? 'vorher' : 'nachher', x, y + 4);

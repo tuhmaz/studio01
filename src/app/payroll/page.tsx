@@ -166,12 +166,13 @@ export default function PayrollPage() {
     } finally { setBusy(null); }
   };
 
-  const showPdf = (detail: PayslipDetail) => {
+  const showPdf = async (detail: PayslipDetail) => {
     const title = `Lohnzettel ${detail.snapshot.employee.name} – ${MONTHS[month - 1]} ${year}`;
+    setPdf({ open: true, title, pdf: null });
     try {
       setPdf({
         open: true, title,
-        pdf: buildPayslipPdf(detail.snapshot, {
+        pdf: await buildPayslipPdf(detail.snapshot, {
           status: detail.status, version: detail.version, finalizedAt: detail.finalizedAt, logoData: branding.branding?.logoData,
         }),
       });

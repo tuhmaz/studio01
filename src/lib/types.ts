@@ -38,6 +38,7 @@ export interface User {
   svNr?: string; // Sozialversicherungsnummer
   steuerId?: string; // Steuer-ID
   statusTaetigkeit?: string; // Status / Tätigkeit
+  personalNr?: string;
 }
 
 export interface EmployeeDirectoryEntry {

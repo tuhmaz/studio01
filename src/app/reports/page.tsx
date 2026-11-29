@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { generateArbeitszeitnachweis, LohnExportEntry, CompanySettings, save } from '@/lib/export-lohn';
 import { buildPayslipPdf } from '@/lib/payroll/payslip-pdf';
+import { serviceLabel } from '@/lib/services';
 import { api as payrollApi, type PayslipDetail } from '@/components/payroll/types';
 import { User, JobSite } from '@/lib/types';
 import { useAuth } from '@/db/provider';
@@ -363,11 +364,12 @@ function toExportEntries(entries: EnrichedEntry[]): LohnExportEntry[] {
       const storedBonus = e.entry.travelBonusMinutes ?? 0;
       const travelBonusMinutes = storedBonus !== 0 ? storedBonus : (isFarSite ? -60 : 0);
 
-      // Objekt: Name + Stadt kombinieren, aber Dopplung vermeiden (z.B. "Burg / Burg")
-      const nameParts   = [e.site?.name, e.site?.city].filter(Boolean);
-      const uniqueParts = nameParts.filter((v, i, arr) => arr.indexOf(v) === i);
-      const siteName    = uniqueParts.join(' / ') || e.assignment?.title || '';
-      const siteAddress = e.site?.address || '';
+      // Objekt: Name; Adresse als „Straße, Ort“ (Ort nicht doppelt)
+      const siteName    = e.site?.name || e.assignment?.title || '';
+      const street      = e.site?.address || '';
+      const city        = e.site?.city || '';
+      const siteAddress = [street, city && !street.includes(city) && city !== siteName ? city : '']
+        .filter(Boolean).join(', ');
 
       return {
         date:               e.entry.clockInDateTime!,
@@ -380,7 +382,7 @@ function toExportEntries(entries: EnrichedEntry[]): LohnExportEntry[] {
         isRemote:           isFarSite,
         distanceKm:         distanceFromHQ,
         travelBonusMinutes,
-        categories:         e.assignment?.categories ?? [],
+        categories:         (e.assignment?.categories ?? []).map(code => serviceLabel(code, e.site?.services as any)),
       };
     });
 }
@@ -434,7 +436,7 @@ function WorkerDetailDialog({
   const handleExport = async (type: 'stunden' | 'lohn') => {
     if (type === 'lohn') {
       if (!payslip) return;
-      const pdf = buildPayslipPdf(payslip.snapshot, {
+      const pdf = await buildPayslipPdf(payslip.snapshot, {
         status: payslip.status, version: payslip.version, finalizedAt: payslip.finalizedAt, logoData: company?.logoData,
       });
       onShowPdf('lohn', `${URL.createObjectURL(pdf.blob)}#filename=${encodeURIComponent(pdf.filename)}`);
@@ -448,26 +450,20 @@ function WorkerDetailDialog({
       try { signatureData = await svgToPng(signatureData); } catch { signatureData = undefined; }
     }
 
-    const pdfData = generator({
+    const pdfData = await generator({
       worker: {
         id: user.id,
         name: user.name,
+        personalNr: user.personalNr,
         contractType: user.contractType,
-        hourlyRate: user.hourlyRate,
         monthlyTargetHours: user.monthlyTargetHours,
-        taxClass: user.taxClass as number | undefined,
-        svNr: user.svNr,
-        steuerId: user.steuerId,
         statusTaetigkeit: user.statusTaetigkeit,
-        kinder: user.kinder,
-        hasChurchTax: user.hasChurchTax,
-        kvZusatzRate: user.kvZusatzRate,
         signatureData,
       },
       entries: toExportEntries(entries),
       month,
       year,
-      company,
+      company: company ?? { name: '' },
     });
     onShowPdf(type, pdfData);
   };
@@ -890,6 +886,7 @@ export default function ReportsPage() {
     statusTaetigkeit: u.status_taetigkeit,
     kvZusatzRate:  parseFloat(u.kv_zusatz_rate) || 1.7,
     signatureData: u.signature_data ?? undefined,
+    personalNr: u.personal_nr ?? undefined,
   })), [rawEmployees]);
 
   const timeEntries = useMemo<TimeEntry[]>(() => (rawTimeEntries ?? []).map((e: any) => ({
