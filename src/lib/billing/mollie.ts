@@ -69,11 +69,21 @@ export interface MollieSubscription {
 export const createCustomer = (input: { name: string; email: string; metadata?: Record<string, unknown> }) =>
   call<{ id: string }>('POST', '/customers', input);
 
+/** Gültiges Mandat des Kunden (für Abbuchungen ohne Bezahlseite), sonst null. */
+export async function getValidMandate(customerId: string): Promise<{ id: string; method: string } | null> {
+  const res = await call<{ _embedded?: { mandates?: Array<{ id: string; status: string; method: string }> } }>(
+    'GET', `/customers/${encodeURIComponent(customerId)}/mandates`,
+  );
+  const mandate = res._embedded?.mandates?.find(m => m.status === 'valid');
+  return mandate ? { id: mandate.id, method: mandate.method } : null;
+}
+
 export const createPayment = (input: {
   amountCents: number;
   description: string;
   customerId: string;
   sequenceType: 'first' | 'recurring';
+  mandateId?: string;
   redirectUrl?: string;
   webhookUrl: string;
   metadata: Record<string, unknown>;
@@ -82,6 +92,7 @@ export const createPayment = (input: {
   description: input.description,
   customerId: input.customerId,
   sequenceType: input.sequenceType,
+  ...(input.mandateId ? { mandateId: input.mandateId } : {}),
   ...(input.redirectUrl ? { redirectUrl: input.redirectUrl } : {}),
   webhookUrl: input.webhookUrl,
   metadata: input.metadata,

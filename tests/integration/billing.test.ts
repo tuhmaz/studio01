@@ -45,6 +45,11 @@ function fakeFetch(url: string, init: { method?: string; body?: unknown } = {}) 
   }
   let m = path.match(/^\/payments\/(tr_\w+)$/);
   if (m && method === 'GET') return mollie.payments.has(m[1]) ? json(mollie.payments.get(m[1]), 200) : json({ detail: 'not found' }, 404);
+  m = path.match(/^\/customers\/(cst_\w+)\/mandates$/);
+  if (m && method === 'GET') {
+    const valid = [...mollie.payments.values()].some(p => p.customerId === m![1] && p.sequenceType === 'first' && p.status === 'paid');
+    return json({ _embedded: { mandates: valid ? [{ id: `mdt_${m[1]}`, status: 'valid', method: 'creditcard' }] : [] } }, 200);
+  }
   m = path.match(/^\/customers\/(cst_\w+)\/subscriptions$/);
   if (m && method === 'POST') {
     const s = { id: `sub_${++mollie.n}`, customerId: m[1], status: 'active', ...body };
@@ -187,6 +192,7 @@ describe('Paketgröße', () => {
     expect(up.json.data.effective).toBe('now');
     const recurring = [...mollie.payments.values()].find(p => p.sequenceType === 'recurring')!;
     expect(Number(recurring.amount.value)).toBeGreaterThan(0);
+    expect(mollie.calls.find(c => c.path === '/payments' && c.body.sequenceType === 'recurring')!.body.mandateId).toMatch(/^mdt_/);
     expect([...mollie.subscriptions.values()][0].amount.value).toBe('82.11'); // (45 + 4×6) × 1,19
     expect((await add('n2@a.test')).status).toBe(201);
     await pay(recurring.id);
