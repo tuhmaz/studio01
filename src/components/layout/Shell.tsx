@@ -26,6 +26,7 @@ import { useCompanyBranding } from '@/hooks/use-company';
 import { NotificationBell } from '@/components/layout/NotificationBell';
 import { VerifyEmailBanner } from '@/components/layout/VerifyEmailBanner';
 import { BillingBanner } from '@/components/layout/BillingBanner';
+import { DemoBanner } from '@/components/layout/DemoBanner';
 
 interface ShellProps {
   children: React.ReactNode;
@@ -184,7 +185,7 @@ export function Shell({ children, userRole, userName }: ShellProps) {
             </Badge>
           </div>
         </header>
-        <div className="print:hidden"><BillingBanner /><VerifyEmailBanner /></div>
+        <div className="print:hidden"><DemoBanner /><BillingBanner /><VerifyEmailBanner /></div>
         <main className="flex-1 p-6 md:p-8 max-w-7xl mx-auto w-full print:p-0 print:max-w-none">
           {children}
         </main>

@@ -9,12 +9,17 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
   }
-  const [row] = await sql`SELECT email_verified_at FROM users WHERE id = ${session.userId}`;
+  const [row] = await sql`
+    SELECT u.email_verified_at, c.is_demo, c.demo_expires_at
+      FROM users u JOIN companies c ON c.id = u.company_id WHERE u.id = ${session.userId}
+  `;
   const e = await getEntitlement(session.companyId);
   return NextResponse.json({
     ...session,
     emailVerified: !!row?.email_verified_at,
-    mailEnabled: mailEnabled(),
+    // Demo-Firmen senden keine E-Mails (keine Einladungen, kein „Passwort vergessen“).
+    mailEnabled: mailEnabled() && !row?.is_demo,
+    demo: row?.is_demo ? { expiresAt: row.demo_expires_at } : null,
     billing: { state: e.state, readOnly: e.readOnly, trialEndsAt: e.trialEndsAt, seatsUsed: e.seatsUsed, seatLimit: e.seatLimit },
   });
 }

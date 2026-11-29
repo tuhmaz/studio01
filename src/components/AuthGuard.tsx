@@ -7,7 +7,7 @@ import { Loader2 } from 'lucide-react';
 import { UserRole } from '@/lib/types';
 
 // Seiten ohne Anmeldung. Wer angemeldet ist, wird von hier zur App weitergeleitet.
-const PUBLIC_PATHS = ['/', '/register', '/passwort-vergessen'];
+const PUBLIC_PATHS = ['/', '/register', '/passwort-vergessen', '/demo'];
 // Ziele der Links aus Konto-E-Mails: immer anzeigen, auch wenn jemand angemeldet ist
 // (z. B. Bestätigungslink aus der laufenden Sitzung, Einladung auf einem Firmen-PC).
 const LINK_PATHS = ['/passwort-zuruecksetzen', '/einladung', '/email-bestaetigen'];
