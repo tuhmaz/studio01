@@ -8,6 +8,7 @@
  * Body: { reason, voided?, activity?, gritMaterial?, gritAmountKg?, areas?, notes?, performedAt? }
  * Requires winter.manage.
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
@@ -20,6 +21,8 @@ import { errorResponse, isUuid, presentLog } from '@/lib/winter-api';
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'winter.manage')) {
     return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   }

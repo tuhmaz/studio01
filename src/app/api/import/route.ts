@@ -7,6 +7,7 @@
  *
  * Rechte: Objekte = job_sites.manage, Mitarbeiter = users.create.
  */
+import { BillingError, billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { hasPermission } from '@/lib/permissions';
 import { writeAuditLog } from '@/lib/audit';
@@ -19,6 +20,8 @@ export const maxDuration = 120;
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
 
   let body: { type?: unknown; rows?: unknown; dryRun?: unknown; sendInvites?: unknown };
   try {
@@ -57,6 +60,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ data: result });
   } catch (error: any) {
     if (error instanceof ImportError) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof BillingError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error?.code === '23505') {
       return NextResponse.json({ error: 'Ein Datensatz wurde gleichzeitig angelegt. Bitte Vorschau neu laden.' }, { status: 409 });
     }

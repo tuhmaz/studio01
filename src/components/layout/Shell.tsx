@@ -3,8 +3,7 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard, Calendar, MapPin, Users, FileText, LogOut,
-  Clock, Briefcase, UserCheck, Settings, Lock, Loader2, Wallet, History, Snowflake, ClipboardCheck, Building2
-} from 'lucide-react';
+  Clock, Briefcase, UserCheck, Settings, Lock, Loader2, Wallet, History, Snowflake, ClipboardCheck, Building2, CreditCard } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
@@ -26,6 +25,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useCompanyBranding } from '@/hooks/use-company';
 import { NotificationBell } from '@/components/layout/NotificationBell';
 import { VerifyEmailBanner } from '@/components/layout/VerifyEmailBanner';
+import { BillingBanner } from '@/components/layout/BillingBanner';
 
 interface ShellProps {
   children: React.ReactNode;
@@ -62,6 +62,7 @@ export function Shell({ children, userRole, userName }: ShellProps) {
     { label: 'Team',          icon: Users,           href: '/team',       roles: ['SUPER_ADMIN', 'ADMIN'] },
     { label: 'Berichte',      icon: FileText,        href: '/reports',    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'ACCOUNTANT'] },
     { label: 'Lohnabrechnung',icon: Wallet,          href: '/payroll',    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'ACCOUNTANT'] },
+    { label: 'Abonnement',    icon: CreditCard,      href: '/abonnement', roles: ['SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT'] },
     { label: 'Einstellungen', icon: Settings,        href: '/settings',   roles: ['SUPER_ADMIN', 'ADMIN'] },
   ];
 
@@ -183,7 +184,7 @@ export function Shell({ children, userRole, userName }: ShellProps) {
             </Badge>
           </div>
         </header>
-        <div className="print:hidden"><VerifyEmailBanner /></div>
+        <div className="print:hidden"><BillingBanner /><VerifyEmailBanner /></div>
         <main className="flex-1 p-6 md:p-8 max-w-7xl mx-auto w-full print:p-0 print:max-w-none">
           {children}
         </main>

@@ -45,7 +45,7 @@ export async function remindOpenShifts({ hours = reminderHours(), now = new Date
        AND te.clock_out_datetime IS NULL
        AND te.clock_in_datetime < ${new Date(now.getTime() - hours * 3_600_000)}
        AND te.clock_in_datetime > ${new Date(now.getTime() - 72 * 3_600_000)}
-     ORDER BY te.clock_in_datetime
+     ORDER BY te.clock_in_datetime, u.name
   `) as unknown as OpenEntry[];
   if (!entries.length) return 0;
 

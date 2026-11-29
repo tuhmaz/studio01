@@ -1,3 +1,4 @@
+import { BillingError, assertSeatLimit, billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import sql, { withTenant } from '@/lib/db';
@@ -52,6 +53,8 @@ export async function POST(req: NextRequest) {
   if (!session) {
     return bad('Sitzung abgelaufen. Bitte neu anmelden.', 401);
   }
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'users.create')) {
     return bad('Keine Berechtigung zum Anlegen von Mitarbeitern.', 403);
   }
@@ -120,7 +123,8 @@ export async function POST(req: NextRequest) {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    const [user] = await withTenant(companyId, db => db`
+    const [user] = await withTenant(companyId, async db => {
+      const rows = await db`
       INSERT INTO public.users (
         company_id, name, email, password_hash, role,
         contract_type, hourly_rate, monthly_target_hours,
@@ -133,7 +137,10 @@ export async function POST(req: NextRequest) {
         ${svNr}, ${steuerId}, ${statusTaetigkeit}, ${contractStart}
       )
       RETURNING id, name, email, role, company_id
-    `);
+    `;
+      await assertSeatLimit(db, companyId);
+      return rows;
+    });
 
     // kv_zusatz_rate kommt erst mit Migration 010 – fehlt die Spalte, darf das Anlegen nicht scheitern.
     if (body.kvZusatzRate != null && body.kvZusatzRate !== '') {
@@ -168,6 +175,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ userId: user.id, invited: invite && !inviteError, inviteError }, { status: 201 });
   } catch (err: any) {
+    if (err instanceof BillingError) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
     console.error('[provision-user]', err?.code, err?.message ?? err);
     const { status, error } = describeDbError(err);
     return bad(error, status);

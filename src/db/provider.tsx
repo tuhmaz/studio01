@@ -16,6 +16,8 @@ export interface UserProfile {
   emailVerified?: boolean;
   /** Kann der Server E-Mails senden (Einladungen, Passwort vergessen)? */
   mailEnabled?: boolean;
+  /** Abo-Zustand der Firma (Hinweisleiste). */
+  billing?: { state: string; readOnly: boolean; trialEndsAt: string | null; seatsUsed: number; seatLimit: number | null };
 }
 
 interface AuthState {
@@ -48,6 +50,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             email:     data.email,
             emailVerified: data.emailVerified,
             mailEnabled:   data.mailEnabled,
+            billing:       data.billing,
           };
           setUserProfile(profile);
           syncLocalStorage(profile);
@@ -58,6 +61,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => { clearLocalStorage(); })
       .finally(() => setIsUserLoading(false));
+  }, []);
+
+  // Abo-Zustand nach Abschluss/Kündigung neu laden (Ereignis von /abonnement).
+  useEffect(() => {
+    const refresh = () => {
+      fetch('/api/auth/me').then(r => (r.ok ? r.json() : null)).then(me => {
+        if (me) setUserProfile(p => (p ? { ...p, billing: me.billing } : p));
+      }).catch(() => undefined);
+    };
+    window.addEventListener('hp:billing-changed', refresh);
+    return () => window.removeEventListener('hp:billing-changed', refresh);
   }, []);
 
   async function login(email: string, password: string) {
@@ -84,7 +98,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // E-Mail-Status nachladen (für den Bestätigungshinweis und Einladungen).
       fetch('/api/auth/me').then(r => (r.ok ? r.json() : null)).then(me => {
         if (me?.userId === profile.id) {
-          setUserProfile(p => (p ? { ...p, emailVerified: me.emailVerified, mailEnabled: me.mailEnabled } : p));
+          setUserProfile(p => (p ? { ...p, emailVerified: me.emailVerified, mailEnabled: me.mailEnabled, billing: me.billing } : p));
         }
       }).catch(() => undefined);
     } catch (e: any) {

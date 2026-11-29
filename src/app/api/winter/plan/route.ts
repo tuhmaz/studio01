@@ -6,6 +6,7 @@
  * snow. dryRun returns the forecast per site without creating anything.
  * Requires winter.manage.
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { writeAuditLog } from '@/lib/audit';
 import { hasPermission } from '@/lib/permissions';
@@ -16,6 +17,8 @@ import { addDays, berlinDate, isPlanDate, planWinterDay } from '@/lib/winter-pla
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'winter.manage')) {
     return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   }

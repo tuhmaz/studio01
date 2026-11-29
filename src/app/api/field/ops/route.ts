@@ -9,6 +9,7 @@
  * Wiederholungen sind ungefährlich. Fehler 4xx bedeuten "so nicht speicherbar"
  * und werden in der App angezeigt; Netzfehler führen zu einem späteren Versuch.
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { hasPermission } from '@/lib/permissions';
@@ -20,6 +21,8 @@ import { TeamLeadError } from '@/lib/team-lead';
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
 
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Ungültige Anfrage' }, { status: 400 });

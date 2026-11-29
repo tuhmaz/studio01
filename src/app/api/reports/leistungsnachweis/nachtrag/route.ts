@@ -7,6 +7,7 @@
  * DELETE { assignmentId } — Nachträge eines Einsatzes zurücknehmen.
  * Nur Verwaltung (time_entries.approve: ADMIN, MANAGER).
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { hasPermission } from '@/lib/permissions';
@@ -19,6 +20,8 @@ async function guard(req: NextRequest) {
   if (!hasPermission(session, 'time_entries.approve')) {
     return { ok: false as const, error: NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 }) };
   }
+  const billing = await billingBlock(session.companyId);
+  if (billing) return { ok: false as const, error: billing };
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') return { ok: false as const, error: NextResponse.json({ error: 'Ungültige Anfrage' }, { status: 400 }) };
   return { ok: true as const, session, body: body as Record<string, unknown> };

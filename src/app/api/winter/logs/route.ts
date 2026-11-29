@@ -8,6 +8,7 @@
  *              performedAt?, lat?, lng?, gpsAccuracyM?, photo? (data URL),
  *              clientRequestId? (uuid; repeating it returns the stored entry) }
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
@@ -63,6 +64,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'work_logs.create')) {
     return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
   }

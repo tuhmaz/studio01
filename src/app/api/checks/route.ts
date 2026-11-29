@@ -8,6 +8,7 @@
  *   'started' saves a before photo without marking the work done.
  *   'open' removes the check again (a mis-tap). Photos not sent are kept.
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { CheckError, assertVisitAccess, checklistItems, loadVisit, presentCheck } from '@/lib/checks';
@@ -60,6 +61,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   if (!hasPermission(session, 'work_logs.create')) return NextResponse.json({ error: 'Keine Berechtigung' }, { status: 403 });
 
   const body = await req.json().catch(() => null);

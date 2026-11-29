@@ -28,6 +28,7 @@ const ROUTE_ROLE_ACCESS: Record<string, UserRole[]> = {
   '/settings':   ['SUPER_ADMIN', 'ADMIN'],
   '/kunden':     ['SUPER_ADMIN', 'ADMIN', 'MANAGER'],
   '/import':     ['SUPER_ADMIN', 'ADMIN', 'MANAGER'],
+  '/abonnement': ['SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT'],
   '/portal':     ['CLIENT'],
 };
 

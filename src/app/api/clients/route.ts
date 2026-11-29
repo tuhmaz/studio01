@@ -8,6 +8,7 @@
  * DELETE /api/clients?id=…       — löscht Hausverwaltung, ihre Zugänge und Meldungen;
  *                                   Objekte bleiben, nur ohne Zuordnung
  */
+import { billingBlock } from '@/lib/billing/entitlement';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant, type Db } from '@/lib/db';
@@ -93,6 +94,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await authorize(req);
   if (session instanceof NextResponse) return session;
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
 
   try {
     const body = await req.json().catch(() => { throw new PortalError('Ungültige Anfrage'); });
@@ -121,6 +124,8 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const session = await authorize(req);
   if (session instanceof NextResponse) return session;
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
 
   try {
     const body = await req.json().catch(() => { throw new PortalError('Ungültige Anfrage'); });
@@ -154,6 +159,8 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const session = await authorize(req);
   if (session instanceof NextResponse) return session;
+  const billing = await billingBlock(session.companyId);
+  if (billing) return billing;
   const id = req.nextUrl.searchParams.get('id');
   if (!id) return NextResponse.json({ error: 'id fehlt' }, { status: 400 });
 

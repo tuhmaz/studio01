@@ -29,12 +29,14 @@ const server = {
   online: true,
   received: [] as Array<{ path: string; body: any }>,
   reject: new Set<string>(),
+  readOnly: false,
 };
 vi.mock('@/api/client', () => ({
   ApiError,
   apiFetch: async (path: string, options: { body: any }) => {
     if (!server.online) throw new Error('Keine Internetverbindung');
     if (server.reject.has(options.body.marker)) throw new ApiError('Älter als 72 Stunden', 400);
+    if (server.readOnly) throw new ApiError('Testphase abgelaufen', 402);
     server.received.push({ path, body: options.body });
     return { data: null };
   },
@@ -57,6 +59,7 @@ beforeEach(() => {
   server.online = true;
   server.received = [];
   server.reject.clear();
+  server.readOnly = false;
 });
 
 describe('Postausgang', () => {
@@ -103,6 +106,16 @@ describe('Postausgang', () => {
     await flush('u1');
     expect(server.received.map(r => r.body.marker)).toEqual(['neu', 'alt']);
     expect(await failedOps('u1')).toHaveLength(0);
+  });
+
+  it('Abo abgelaufen (402): Arbeitszeiten warten auf dem Handy, nichts wird verworfen', async () => {
+    server.readOnly = true;
+    expect(await submit(op('stempeln'))).toBe('queued');
+    expect(await flush('u1')).toMatchObject({ sent: 0, newlyFailed: 0 });
+    expect(await failedOps('u1')).toHaveLength(0);
+    server.readOnly = false;
+    await flush('u1');
+    expect(server.received.map(r => r.body.marker)).toEqual(['stempeln']);
   });
 
   it('inhaltliche Ablehnung beim direkten Senden wird sofort gemeldet', async () => {
