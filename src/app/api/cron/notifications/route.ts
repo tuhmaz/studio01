@@ -5,6 +5,7 @@
  *
  *  1. Erinnerung an offene Zeiteinträge (> NOTIFY_OPEN_SHIFT_HOURS, Standard 10 h).
  *  2. Push nachholen, der direkt nach dem Speichern nicht verschickt werden konnte.
+ *  3. Abgelaufene Live-Demos löschen.
  * Disabled (503) unless CRON_SECRET is set.
  */
 import { Buffer } from 'node:buffer';
@@ -12,6 +13,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { remindOpenShifts } from '@/lib/shift-reminders';
 import { deliverPendingPush } from '@/lib/notifications';
+import { cleanupDemos } from '@/lib/demo';
 
 function authorized(req: NextRequest, secret: string) {
   const given = Buffer.from(req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
@@ -28,5 +30,6 @@ export async function GET(req: NextRequest) {
 
   const reminders = await remindOpenShifts();
   const push = await deliverPendingPush();
-  return NextResponse.json({ reminders, push });
+  const demosRemoved = await cleanupDemos();
+  return NextResponse.json({ reminders, push, demosRemoved });
 }

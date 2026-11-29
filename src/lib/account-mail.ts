@@ -20,10 +20,12 @@ function link(path: string, token: string): string {
 
 async function loadUser(userId: string) {
   const [user] = await sql`
-    SELECT u.id::text AS id, u.company_id, u.name, u.email, u.role, c.name AS company_name
+    SELECT u.id::text AS id, u.company_id, u.name, u.email, u.role, c.name AS company_name, c.is_demo
       FROM users u JOIN companies c ON c.id = u.company_id
      WHERE u.id = ${userId}
   `;
+  // Live-Demo: nie E-Mails versenden.
+  if (user?.is_demo) throw new MailDisabledError();
   return user as { id: string; company_id: string; name: string; email: string; role: string; company_name: string } | undefined;
 }
 
