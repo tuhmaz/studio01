@@ -115,6 +115,12 @@ migration 0014 are exempt (own company).
 - Invoices (§ 14 UStG, GoBD): gapless numbers per year (RE-2026-00001),
   immutable snapshot of seller and buyer, PDF in the browser.
 
+Mollie dashboard: enable payment methods that create a mandate for the first
+payment – credit card, PayPal, Pay by Bank (iDEAL/Bancontact/EPS for foreign
+customers; these produce SEPA direct-debit mandates once SEPA Direct Debit is
+enabled). Plain SEPA Direct Debit cannot be used for the first payment.
+Package upgrades are charged without checkout on the customer's valid mandate.
+
 Setup: migration `0014_billing.sql`; `MOLLIE_API_KEY`; `NEXT_PUBLIC_APP_URL`
 (https – Mollie calls `/api/billing/webhook`); `SELLER_*` (address, USt-IdNr.
 or Steuernummer, register). Prices via `BILLING_*` (see `.env.example`).

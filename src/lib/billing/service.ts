@@ -13,7 +13,7 @@ import {
 import { countBillableSeats } from '@/lib/billing/entitlement';
 import { issueInvoice } from '@/lib/billing/invoices';
 import {
-  cancelSubscription, createCustomer, createPayment, createSubscription, getPayment, updateSubscriptionAmount,
+  cancelSubscription, createCustomer, createPayment, createSubscription, getPayment, getValidMandate, updateSubscriptionAmount,
   type MolliePayment,
 } from '@/lib/billing/mollie';
 
@@ -278,12 +278,18 @@ export async function changeSeats(session: { companyId: string }, input: { seats
       const charge = upgradeCharge(sub.interval, sub.seats, seats, berlinToday(), sub.current_period_start!, sub.current_period_end!);
       let paymentId: string | null = null;
       if (charge.grossCents > 0) {
+        // Laut Mollie: Abbuchung ohne Bezahlseite nur mit gültigem Mandat.
+        const mandate = await getValidMandate(sub.mollie_customer_id);
+        if (!mandate) {
+          throw new SubscriptionError('Kein gültiges Zahlungsmandat bei Mollie. Bitte das Abo kündigen und mit einer gültigen Zahlungsart neu abschließen.', 409);
+        }
         const description = `Hausmeister Pro Paketerweiterung ${sub.seats} → ${seats} Mitarbeiter, anteilig ${fmt(berlinToday())}–${fmt(lastDay(sub.current_period_end!))}`;
         const payment = await createPayment({
           amountCents: charge.grossCents,
           description,
           customerId: sub.mollie_customer_id,
           sequenceType: 'recurring',
+          mandateId: mandate.id,
           webhookUrl: urls().webhook,
           metadata: { companyId: session.companyId, kind: 'upgrade', from: sub.seats, to: seats },
         });
