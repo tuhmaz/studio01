@@ -5,6 +5,7 @@ import React, { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { Shell } from '@/components/layout/Shell';
 import { Calendar as CalendarUI } from '@/components/ui/calendar';
+import { de } from 'date-fns/locale';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -77,6 +78,9 @@ interface TeamMember {
   name: string;
   role: UserRole;
 }
+
+
+const STATUS_LABEL: Record<string, string> = { PENDING: 'Ausstehend', IN_PROGRESS: 'In Bearbeitung', COMPLETED: 'Erledigt' };
 
 export default function SchedulePage() {
   const [date, setDate] = useState<Date | undefined>(new Date());
@@ -339,7 +343,7 @@ export default function SchedulePage() {
       <div className="space-y-8 animate-in fade-in duration-500">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-6">
           <div className="space-y-1">
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Tourplan Master</h1>
+            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Tourplan</h1>
             <p className="text-muted-foreground flex items-center gap-2 font-medium">
               <CalendarIcon className="w-4 h-4 text-primary" /> {formattedDate}
             </p>
@@ -358,6 +362,8 @@ export default function SchedulePage() {
               <CardContent className="p-4 flex items-center justify-center">
                 <CalendarUI 
                   mode="single" 
+                  locale={de}
+                  weekStartsOn={1}
                   selected={date} 
                   onSelect={setDate} 
                   fixedWeeks 
@@ -450,7 +456,7 @@ export default function SchedulePage() {
                                     {site?.routeCode || site?.region || 'Tour'}
                                   </Badge>
                                   <span className="text-[10px] font-black text-muted-foreground flex items-center gap-2 bg-muted/40 px-3 py-1 rounded-full">
-                                    <Clock className="w-3 h-3 text-primary" /> STATUS: {task.status}
+                                    <Clock className="w-3 h-3 text-primary" /> {STATUS_LABEL[task.status] ?? task.status}
                                   </span>
                                   {task.status === 'COMPLETED' && (
                                     <Badge className="bg-green-500 text-white border-none font-black text-[9px] px-3 ml-auto">
@@ -495,7 +501,7 @@ export default function SchedulePage() {
                         <DialogHeader>
                           <div className="flex flex-wrap items-center gap-3 mb-4">
                             <Badge className="bg-primary text-white font-mono px-3 py-1 text-xs">{site?.routeCode || site?.region}</Badge>
-                            <Badge variant="outline" className="font-black text-[10px] border-primary/20 uppercase">{task.status}</Badge>
+                            <Badge variant="outline" className="font-black text-[10px] border-primary/20 uppercase">{STATUS_LABEL[task.status] ?? task.status}</Badge>
                           </div>
                           <DialogTitle className="text-2xl font-black text-primary">{site?.name}</DialogTitle>
                           <DialogDescription id="schedule-dialog-description" className="sr-only">Details zur geplanten Aufgabe</DialogDescription>
