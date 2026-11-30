@@ -5,7 +5,7 @@
  * Laufzeit = [current_period_start, current_period_end) – das Ende ist der
  * erste Tag, der nicht mehr bezahlt ist; dort bucht das Mollie-Abo erneut.
  */
-import sql, { withTenant, type Db } from '@/lib/db';
+import { systemSql, withTenant, type Db } from '@/lib/db';
 import { appUrl } from '@/lib/mail';
 import {
   addInterval, euro, minSeats, periodPrice, upgradeCharge, vatRate, MAX_SEATS, type BillingInterval,
@@ -166,9 +166,9 @@ export async function processPayment(paymentId: string): Promise<'ignored' | 'up
   const payment = await getPayment(paymentId);
 
   // Verlängerung durch das Mollie-Abo: lokal noch unbekannt → aus dem Abo ableiten.
-  let [local] = await sql`SELECT * FROM billing_payments WHERE id = ${payment.id}`;
+  let [local] = await systemSql`SELECT * FROM billing_payments WHERE id = ${payment.id}`;
   if (!local && payment.subscriptionId) {
-    const [sub] = await sql`
+    const [sub] = await systemSql`
       SELECT company_id, interval, seats, pending_seats,
              to_char(current_period_end, 'YYYY-MM-DD') AS current_period_end
         FROM subscriptions WHERE mollie_subscription_id = ${payment.subscriptionId}
@@ -179,14 +179,14 @@ export async function processPayment(paymentId: string): Promise<'ignored' | 'up
     const end = addInterval(start, sub.interval);
     const money = splitGross(centsOf(payment));
     const description = `Hausmeister Pro ${intervalLabel(sub.interval)} · ${seats} Mitarbeiter · ${fmt(start)}–${fmt(lastDay(end))}`;
-    await sql`
+    await systemSql`
       INSERT INTO billing_payments (id, company_id, kind, status, interval, seats, period_start, period_end,
                                     net_cents, vat_cents, gross_cents, description)
       VALUES (${payment.id}, ${sub.company_id}, 'renewal', 'open', ${sub.interval}, ${seats}, ${start}, ${end},
               ${money.netCents}, ${money.vatCents}, ${money.grossCents}, ${description})
       ON CONFLICT (id) DO NOTHING
     `;
-    [local] = await sql`SELECT * FROM billing_payments WHERE id = ${payment.id}`;
+    [local] = await systemSql`SELECT * FROM billing_payments WHERE id = ${payment.id}`;
   }
   if (!local) return 'ignored';
 

@@ -4,7 +4,7 @@
  */
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
-import sql from '@/lib/db';
+import { systemSql, tenantSql } from '@/lib/db';
 
 const COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'hp_session';
 const EXPIRES_IN  = Number(process.env.SESSION_EXPIRES_SECONDS ?? 60 * 60 * 24 * 7); // default: 7 days
@@ -41,7 +41,7 @@ type RawSessionPayload = SessionPayload & {
 async function validateSessionPayload(payload: RawSessionPayload): Promise<SessionPayload | null> {
   if (!payload.userId || !payload.companyId) return null;
 
-  const [user] = await sql`
+  const [user] = await tenantSql(payload.companyId)`
     SELECT id, company_id, role, name, email, client_id, password_changed_at, sessions_revoked_at,
            (contract_end IS NOT NULL AND contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
       FROM public.users
@@ -115,7 +115,7 @@ export async function getSession(): Promise<SessionPayload | null> {
  * (all devices — web cookie and mobile bearer tokens). Used on logout.
  */
 export async function revokeUserSessions(userId: string): Promise<void> {
-  await sql`
+  await systemSql`
     UPDATE public.users
        SET sessions_revoked_at = date_trunc('second', NOW())
      WHERE id = ${userId}

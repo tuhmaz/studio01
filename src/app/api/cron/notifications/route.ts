@@ -6,6 +6,7 @@
  *  1. Erinnerung an offene Zeiteinträge (> NOTIFY_OPEN_SHIFT_HOURS, Standard 10 h).
  *  2. Push nachholen, der direkt nach dem Speichern nicht verschickt werden konnte.
  *  3. Abgelaufene Live-Demos löschen.
+ *  4. Nach Vertragsende: Hinweis-Mails und Löschung der Firmendaten (höchstens alle 6 h).
  * Disabled (503) unless CRON_SECRET is set.
  */
 import { Buffer } from 'node:buffer';
@@ -14,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { remindOpenShifts } from '@/lib/shift-reminders';
 import { deliverPendingPush } from '@/lib/notifications';
 import { cleanupDemos, cleanupUnverifiedSignups } from '@/lib/demo';
+import { runRetentionThrottled } from '@/lib/data-lifecycle';
 
 function authorized(req: NextRequest, secret: string) {
   const given = Buffer.from(req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
@@ -32,5 +34,6 @@ export async function GET(req: NextRequest) {
   const push = await deliverPendingPush();
   const demosRemoved = await cleanupDemos();
   const unverifiedRemoved = await cleanupUnverifiedSignups();
-  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved });
+  const retention = await runRetentionThrottled();
+  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved, retention });
 }

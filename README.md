@@ -48,6 +48,25 @@ Use `withTenant` for any new query that touches company data. RLS does not
 apply to superusers or `BYPASSRLS` roles, so the app must connect as a normal
 application role (see `deploy/fix_database_permissions.sql`).
 
+Since migration 0018 the policies **fail closed**: a query on the ordinary pool
+without `withTenant` sees no company rows and cannot write any. Work that
+legitimately spans companies (login by email, token lookup, cron jobs, payment
+webhooks, the platform console) uses `systemSql`, a separate pool whose
+connections carry `app.system=on`. Use it only where no single company is known.
+
+### Company data: export and deletion
+
+* **Export:** administrators download everything of their company as a ZIP
+  (JSON + Excel CSV per table, all photos and voice notes) under
+  Einstellungen → Datenexport (`/api/company-export`); the platform operator can
+  do the same per company. It works without a running subscription.
+* **Deletion after the contract ends:** `DATA_RETENTION_DAYS` (default 90) after
+  the trial or subscription ended, the daily run in `/api/cron/notifications`
+  deletes all company data (`src/lib/data-lifecycle.ts`); administrators get a
+  notice 30 and 7 days before. Kept are only the company as our customer and
+  our invoices, payments and subscription (§ 147 AO). Paying again stops the
+  deletion; the operator can suspend it or delete right away.
+
 ## New companies
 
 With `ALLOW_SIGNUP=true`, `/register` lets a company create its own account:

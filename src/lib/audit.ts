@@ -1,4 +1,4 @@
-import sql from '@/lib/db';
+import { tenantSql } from '@/lib/db';
 import type { SessionPayload } from '@/lib/auth-server';
 
 export interface AuditInput {
@@ -18,7 +18,7 @@ export async function writeAuditLog(input: AuditInput): Promise<void> {
     const companyId = input.companyId ?? input.session?.companyId;
     if (!companyId) return;
 
-    await sql`
+    await tenantSql(companyId)`
       INSERT INTO public.audit_logs (
         company_id, user_id, action, entity_type, entity_id,
         old_value, new_value, ip_address, user_agent

@@ -2,7 +2,7 @@ import { accountEmail } from '@/lib/demo';
 import { BillingError, assertSeatLimit, billingBlock } from '@/lib/billing/entitlement';
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import sql, { withTenant } from '@/lib/db';
+import { systemSql, withTenant } from '@/lib/db';
 import { hasPermission, isAdminLike } from '@/lib/permissions';
 import { writeAuditLog } from '@/lib/audit';
 import { getRequestIp, getRequestSession, getUserAgent } from '@/lib/request-context';
@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
 
   try {
     // Bewusst ohne Mandanten-Kontext: E-Mails sind systemweit eindeutig; Groß-/Kleinschreibung darf keine Dubletten erzeugen.
-    const [existing] = await sql`
+    const [existing] = await systemSql`
       SELECT id FROM public.users WHERE lower(email) = ${email} LIMIT 1
     `;
     if (existing) {

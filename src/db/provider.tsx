@@ -17,7 +17,7 @@ export interface UserProfile {
   /** Kann der Server E-Mails senden (Einladungen, Passwort vergessen)? */
   mailEnabled?: boolean;
   /** Abo-Zustand der Firma (Hinweisleiste). */
-  billing?: { state: string; readOnly: boolean; trialEndsAt: string | null; seatsUsed: number; seatLimit: number | null };
+  billing?: { state: string; readOnly: boolean; trialEndsAt: string | null; seatsUsed: number; seatLimit: number | null; deleteAfter?: string | null };
   /** Live-Demo: wann die Demo-Firma gelöscht wird. */
   demo?: { expiresAt: string } | null;
   /** Betreiber der Plattform (Seite „Plattform“). */

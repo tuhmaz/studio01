@@ -158,3 +158,20 @@ export function testMail(to: string): Mail {
     footer: [],
   });
 }
+
+/** Vertrag beendet: Hinweis vor dem Löschen der Firmendaten. */
+export function retentionMail(p: { to: string; companyName: string; deleteOn: string; daysLeft: number; url: string }): Mail {
+  return render({
+    to: p.to,
+    subject: `Ihre Daten werden am ${p.deleteOn} gelöscht – Hausmeister Pro`,
+    greeting: 'Guten Tag,',
+    paragraphs: [
+      `das Abonnement von ${p.companyName} ist beendet. Ihre Daten haben wir seitdem unverändert aufbewahrt, damit Sie sie mitnehmen können.`,
+      `Am ${p.deleteOn} (in ${p.daysLeft} Tagen) löschen wir alle Firmendaten endgültig: Mitarbeiter, Objekte, Einsätze, Zeiten, Abrechnungen, Streuprotokolle, Fotos und Sprachnotizen.`,
+      'Bitte laden Sie vorher den vollständigen Datenexport herunter (ZIP mit allen Daten als JSON und Excel-CSV sowie allen Fotos). Lohn- und Buchungsunterlagen müssen Sie gesetzlich aufbewahren (u. a. § 147 AO).',
+      'Wenn Sie weiterarbeiten möchten, schließen Sie einfach wieder ein Abonnement ab – dann wird nichts gelöscht.',
+    ],
+    button: { label: 'Daten exportieren', url: p.url },
+    footer: ['Rechnungen, die wir Ihnen gestellt haben, bewahren wir nach den gesetzlichen Fristen weiter auf.'],
+  });
+}

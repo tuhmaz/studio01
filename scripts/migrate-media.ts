@@ -32,7 +32,7 @@ const limit = limitIndex >= 0 ? Number(args[limitIndex + 1]) : Infinity;
 const BATCH = 20;
 
 async function main() {
-  const { default: sql, withTenant } = await import('../src/lib/db');
+  const { default: tenantPool, systemSql: sql, withTenant } = await import('../src/lib/db');
   const { storeDataUrl, MediaError } = await import('../src/lib/media');
   const { getStorage } = await import('../src/lib/storage');
 
@@ -43,7 +43,7 @@ async function main() {
   `;
   console.log(`${count} entries with inline media (${(Number(bytes) / 1024 / 1024).toFixed(1)} MB of Base64). Storage: ${getStorage().name}.`);
   if (dryRun || !count) {
-    await sql.end();
+    await Promise.all([sql.end(), tenantPool.end()]);
     return;
   }
 
@@ -91,7 +91,7 @@ async function main() {
   }
 
   console.log(`\nDone: ${done} migrated, ${failed} skipped.`);
-  await sql.end();
+  await Promise.all([sql.end(), tenantPool.end()]);
 }
 
 main().catch(async error => {

@@ -8,7 +8,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { trialDays } from '@/lib/billing/pricing';
-import sql, { type Db } from '@/lib/db';
+import { systemSql, withTenant, type Db } from '@/lib/db';
 
 export type TokenPurpose = 'verify' | 'reset' | 'invite';
 
@@ -30,8 +30,9 @@ export class TokenError extends Error {
 
 export async function issueToken(
   input: { companyId: string; userId: string; purpose: TokenPurpose; createdBy?: string | null },
-  db: Db = sql,
+  db?: Db,
 ): Promise<string> {
+  if (!db) return withTenant(input.companyId, tx => issueToken(input, tx));
   const token = randomBytes(32).toString('base64url');
   await db`DELETE FROM auth_tokens WHERE user_id = ${input.userId} AND purpose = ${input.purpose} AND used_at IS NULL`;
   await db`
@@ -58,13 +59,13 @@ function validFormat(token: unknown): token is string {
 /** Link prüfen, ohne ihn einzulösen (Anzeige der Seite). */
 export async function peekToken(token: unknown, purposes: TokenPurpose[]): Promise<TokenUser & { purpose: TokenPurpose }> {
   if (!validFormat(token)) throw new TokenError('Der Link ist ungültig.', 404);
-  const [row] = await sql`
+  const [row] = await systemSql`
     SELECT t.purpose, t.expires_at < NOW() AS expired, t.used_at IS NOT NULL AS used,
            u.id::text AS user_id, u.company_id, u.name, u.email, u.role, c.name AS company_name
       FROM auth_tokens t
       JOIN users u ON u.id = t.user_id
       JOIN companies c ON c.id = u.company_id
-     WHERE t.token_hash = ${hash(token)} AND t.purpose IN ${sql(purposes)}
+     WHERE t.token_hash = ${hash(token)} AND t.purpose IN ${systemSql(purposes)}
   `;
   if (!row) throw new TokenError('Der Link ist ungültig oder wurde durch einen neueren ersetzt.', 404);
   if (row.used) throw new TokenError('Dieser Link wurde bereits verwendet.', 410);
@@ -78,7 +79,7 @@ export async function peekToken(token: unknown, purposes: TokenPurpose[]): Promi
 /** Link einlösen und in derselben Transaktion `apply` ausführen. */
 async function consume<T>(token: unknown, purposes: TokenPurpose[], apply: (db: Db, user: TokenUser) => Promise<T>): Promise<T> {
   if (!validFormat(token)) throw new TokenError('Der Link ist ungültig.', 404);
-  return sql.begin(async tx => {
+  return systemSql.begin(async tx => {
     const db = tx as unknown as Db;
     const [row] = await db`
       SELECT t.id, t.expires_at < NOW() AS expired, t.used_at IS NOT NULL AS used,

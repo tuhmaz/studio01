@@ -11,6 +11,7 @@ import {
 import { MarketingFooter, MarketingHeader } from '@/components/marketing/Chrome';
 import { PriceCalculator } from '@/components/marketing/PriceCalculator';
 import { appLink, euroFmt, marketingUrl, pricing } from '@/lib/marketing';
+import { retentionDays } from '@/lib/data-lifecycle';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,11 +83,12 @@ const MORE = [
   { icon: ReceiptText, title: 'Berichte & Nachweise', text: 'Arbeitszeitnachweis je Mitarbeiter, druckfertig als PDF.' },
 ];
 
-const FAQ = (trial: number) => [
+const FAQ = (trial: number, keep: number) => [
   { q: 'Wie lange kann ich testen – und brauche ich Zahlungsdaten?', a: `${trial} Tage kostenlos und ohne Zahlungsdaten. Die Testphase beginnt, sobald Sie Ihre E-Mail-Adresse bestätigt haben. Ohne Abo endet sie automatisch – es entstehen keine Kosten.` },
   { q: 'Kann ich vorher einfach mal reinschauen?', a: 'Ja. Die Live-Demo startet ohne Anmeldung eine eigene Beispielfirma mit Objekten, Mitarbeitern und Einsätzen. Sie wird nach 24 Stunden automatisch gelöscht.' },
   { q: 'Was zählt als Mitarbeiter im Preis?', a: 'Jede Person, die Einsätze bekommt oder Zeiten erfasst. Administratoren und die Zugänge Ihrer Hausverwaltungen zum Kundenportal sind kostenlos. Ausgeschiedene Mitarbeiter zählen nicht.' },
-  { q: 'Was passiert nach der Testphase?', a: 'Sie wählen monatlich oder jährlich. Ohne Abo bleiben Ihre Daten erhalten und lesbar – Sie können jederzeit später buchen und direkt weiterarbeiten.' },
+  { q: 'Was passiert nach der Testphase?', a: `Sie wählen monatlich oder jährlich. Ohne Abo bleiben Ihre Daten noch ${keep} Tage lesbar – buchen Sie in dieser Zeit, arbeiten Sie direkt weiter. Danach werden sie gelöscht; wir erinnern Sie 30 und 7 Tage vorher.` },
+  { q: 'Gehören die Daten mir?', a: 'Ja. Unter „Einstellungen → Datenexport“ laden Sie jederzeit alles als ZIP herunter – alle Tabellen als Excel-CSV und JSON, dazu alle Fotos und Sprachnotizen. Das geht auch, wenn kein Abo mehr läuft.' },
   { q: 'Wie kündige ich?', a: 'Direkt in der Software unter „Abonnement“, zum Ende des bezahlten Zeitraums. Keine Mindestlaufzeit über den gebuchten Monat bzw. das gebuchte Jahr hinaus.' },
   { q: 'Können meine Mitarbeiter die App in ihrer Sprache nutzen?', a: 'Ja. Die Mitarbeiter-App gibt es auf Deutsch, Englisch, Polnisch, Rumänisch, Türkisch, Ukrainisch und Arabisch – jede Person stellt ihre Sprache selbst ein.' },
   { q: 'Funktioniert die App ohne Internet?', a: 'Ja. Zeiten, Notizen, Fotos und Sprachnachrichten werden auf dem Handy gespeichert und automatisch gesendet, sobald wieder Empfang da ist – praktisch im Keller oder in der Tiefgarage.' },
@@ -95,7 +97,7 @@ const FAQ = (trial: number) => [
 
 export default function MarketingHome() {
   const p = pricing();
-  const faq = FAQ(p.trialDays);
+  const faq = FAQ(p.trialDays, retentionDays());
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',

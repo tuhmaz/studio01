@@ -13,7 +13,7 @@
 import { demoEmail, isDemoCompany } from '@/lib/demo';
 import { randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import sql, { withTenant, type Db } from '@/lib/db';
+import { systemSql, withTenant, type Db } from '@/lib/db';
 import { isAdminLike } from '@/lib/permissions';
 import type { SessionPayload } from '@/lib/auth-server';
 import {
@@ -138,7 +138,7 @@ async function nextSiteIds(db: Db, companyId: string, count: number): Promise<st
   while (ids.length < count) {
     const batch = Array.from({ length: count - ids.length + 20 }, () => String(++n).padStart(4, '0'));
     // Plattformweit prüfen (der Primärschlüssel gilt für alle Firmen).
-    const taken = new Set((await sql`SELECT id FROM job_sites WHERE id = ANY(${sql.array(batch)}::text[])`).map(r => r.id as string));
+    const taken = new Set((await systemSql`SELECT id FROM job_sites WHERE id = ANY(${systemSql.array(batch)}::text[])`).map(r => r.id as string));
     for (const id of batch) if (!taken.has(id) && ids.length < count) ids.push(id);
   }
   return ids;
@@ -208,7 +208,7 @@ async function planUsers(session: SessionPayload, rows: ImportRow[]): Promise<Us
   // Plattformweit: eine E-Mail darf nur einmal existieren.
   const taken = new Set(
     emails.length
-      ? (await sql`SELECT lower(email) AS email FROM users WHERE lower(email) = ANY(${sql.array(emails)}::text[])`).map(r => r.email as string)
+      ? (await systemSql`SELECT lower(email) AS email FROM users WHERE lower(email) = ANY(${systemSql.array(emails)}::text[])`).map(r => r.email as string)
       : [],
   );
   const inFile = new Map<string, number>();

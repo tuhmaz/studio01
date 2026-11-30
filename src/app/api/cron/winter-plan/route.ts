@@ -12,7 +12,7 @@
 import { Buffer } from 'node:buffer';
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import sql from '@/lib/db';
+import { systemSql } from '@/lib/db';
 import { addDays, berlinDate, planWinterDay } from '@/lib/winter-plan';
 
 function authorized(req: NextRequest, secret: string) {
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   const date = req.nextUrl.searchParams.get('day') === 'today' ? today : addDays(today, 1);
 
   // Platform-level job: finds the companies first, then works inside each tenant's scope.
-  const companies = await sql`
+  const companies = await systemSql`
     SELECT DISTINCT c.id FROM companies c
       JOIN job_sites s ON s.company_id = c.id AND s.winter_service_enabled
      WHERE c.winter_auto_plan

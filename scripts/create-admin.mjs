@@ -36,6 +36,8 @@ const sql = postgres({
   username: process.env.DB_USERNAME || process.env.DB_USER || 'hausmeister_app',
   password: process.env.DB_PASSWORD ?? '',
   ssl: false,
+  // Wartungs-Skript: sieht alle Firmen (siehe 0018_strict_tenant_isolation.sql).
+  connection: { 'app.system': 'on' },
 });
 
 function slug(name) {
