@@ -44,13 +44,19 @@ const SITES: Array<{ name: string; address: string; postal: string; city: string
     services: { AR_Oeffen: ALL_MONTHS, Rasen_Fl1: SEASON } },
 ];
 
-const WORKERS: Array<{ name: string; role: 'LEADER' | 'WORKER'; contract: string; rate: number }> = [
-  { name: 'Ayşe Demir', role: 'LEADER', contract: 'VOLLZEIT', rate: 16.5 },
-  { name: 'Piotr Nowak', role: 'WORKER', contract: 'VOLLZEIT', rate: 14.5 },
-  { name: 'Olena Kovalenko', role: 'WORKER', contract: 'TEILZEIT', rate: 14.0 },
-  { name: 'Mehmet Yılmaz', role: 'LEADER', contract: 'VOLLZEIT', rate: 16.0 },
-  { name: 'Ionuț Popescu', role: 'WORKER', contract: 'MINIJOB', rate: 13.9 },
-  { name: 'Jonas Becker', role: 'WORKER', contract: 'MINIJOB', rate: 13.9 },
+interface SampleWorker {
+  name: string; role: 'LEADER' | 'WORKER'; contract: string; rate: number;
+  salary?: number; weekly: number; kk: string; zusatz: number; taxClass: number; kids: number;
+  konfession?: string; street: string; birth: string; rvBefreit?: boolean;
+}
+// Lohnstammdaten sind Beispiele (Steuer-ID/SV-Nr. sind öffentliche Musternummern).
+const WORKERS: SampleWorker[] = [
+  { name: 'Ayşe Demir', role: 'LEADER', contract: 'VOLLZEIT', rate: 17.5, salary: 3050, weekly: 40, kk: 'AOK Sachsen-Anhalt', zusatz: 2.9, taxClass: 3, kids: 2, street: 'Hasselbachplatz 4', birth: '1986-03-14' },
+  { name: 'Piotr Nowak', role: 'WORKER', contract: 'VOLLZEIT', rate: 15.5, salary: 2650, weekly: 40, kk: 'Techniker Krankenkasse', zusatz: 2.69, taxClass: 1, kids: 0, konfession: 'rk', street: 'Leiterstraße 9', birth: '1991-07-02' },
+  { name: 'Olena Kovalenko', role: 'WORKER', contract: 'TEILZEIT', rate: 16.0, salary: 1450, weekly: 20, kk: 'BARMER', zusatz: 3.29, taxClass: 2, kids: 1, street: 'Halberstädter Straße 21', birth: '1988-11-25' },
+  { name: 'Mehmet Yılmaz', role: 'LEADER', contract: 'VOLLZEIT', rate: 17.0, salary: 2950, weekly: 40, kk: 'DAK-Gesundheit', zusatz: 2.8, taxClass: 4, kids: 1, street: 'Olvenstedter Straße 12', birth: '1983-05-30' },
+  { name: 'Ionuț Popescu', role: 'WORKER', contract: 'MINIJOB', rate: 14.5, weekly: 9, kk: 'AOK Sachsen-Anhalt', zusatz: 2.9, taxClass: 1, kids: 0, street: 'Große Diesdorfer Straße 5', birth: '1997-01-18' },
+  { name: 'Jonas Becker', role: 'WORKER', contract: 'MINIJOB', rate: 14.5, weekly: 9, kk: 'IKK gesund plus', zusatz: 3.0, taxClass: 1, kids: 0, street: 'Liebknechtstraße 33', birth: '2001-09-09', rvBefreit: true },
 ];
 
 const ascii = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/ı/g, 'i').replace(/ș|ş/g, 's').replace(/ț/g, 't');
@@ -116,10 +122,18 @@ export async function seedSampleData(
   for (const w of WORKERS) {
     const [row] = await db`
       INSERT INTO users (company_id, name, email, password_hash, role, contract_type, hourly_rate,
-                         monthly_target_hours, can_login_with_password, email_verified_at, contract_start)
+                         monthly_target_hours, can_login_with_password, email_verified_at, contract_start,
+                         pay_type, monthly_salary, weekly_hours, krankenkasse, kv_zusatz_rate, tax_class,
+                         kinderfreibetraege, kinder, pv_kinder, pv_elternschaft, konfession, has_church_tax,
+                         steuer_id, sv_nr, iban, street, postal_code, city, birth_date, minijob_rv_befreit,
+                         personal_nr, status_taetigkeit)
       VALUES (${companyId}, ${w.name}, ${`${slug(w.name)}.${short}@${SAMPLE_EMAIL_DOMAIN}`}, ${unusable}, ${w.role},
-              ${w.contract}, ${w.rate}, ${w.contract === 'MINIJOB' ? 40 : w.contract === 'TEILZEIT' ? 100 : 160}, FALSE, NOW(),
-              ${dayString(now, -400)})
+              ${w.contract}, ${w.rate}, ${w.contract === 'MINIJOB' ? 40 : w.contract === 'TEILZEIT' ? 87 : 173}, FALSE, NOW(),
+              ${dayString(now, -400)},
+              ${w.salary ? 'MONTHLY' : 'HOURLY'}, ${w.salary ?? null}, ${w.weekly}, ${w.kk}, ${w.zusatz}, ${w.taxClass},
+              ${w.kids}, ${w.kids}, ${w.kids}, ${w.kids > 0}, ${w.konfession ?? null}, ${!!w.konfession},
+              '86095742719', '65180539W001', 'DE89370400440532013000', ${w.street}, '39104', 'Magdeburg', ${w.birth},
+              ${!!w.rvBefreit}, ${String(1001 + workers.length)}, ${w.role === 'LEADER' ? 'Objektbetreuung (Teamleitung)' : 'Hausmeister/in'})
       RETURNING id::text AS id
     `;
     workers.push({ id: row.id, name: w.name, role: w.role });

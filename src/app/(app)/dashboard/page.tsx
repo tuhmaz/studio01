@@ -16,6 +16,7 @@ import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 import type { DbJobAssignment, DbJobSite, DbUser } from '@/lib/db-types';
 import { useCompanyBranding } from '@/hooks/use-company';
+import { serviceLabel } from '@/lib/services';
 
 export default function DashboardPage() {
   const { productName, companyName } = useCompanyBranding();
@@ -198,7 +199,7 @@ export default function DashboardPage() {
                         <div className="flex-1 min-w-0">
                           <p className="font-black text-sm truncate">{a.title || 'Einsatz'}</p>
                           {a.categories?.length > 0 && (
-                            <p className="text-xs text-muted-foreground truncate">{a.categories.slice(0, 3).join(' · ')}</p>
+                            <p className="text-xs text-muted-foreground truncate">{a.categories.slice(0, 3).map(c => serviceLabel(c)).join(' · ')}</p>
                           )}
                         </div>
                         <Badge className={`text-[9px] font-black shrink-0 border-none ${statusColor}`}>{statusLabel}</Badge>
