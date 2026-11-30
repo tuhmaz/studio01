@@ -11,7 +11,7 @@
  * Abrechnungsrelevant („Mitarbeiter“) ist jedes Konto außer Admins und
  * Kundenportal-Zugängen, das heute beschäftigt ist (Ein-/Austritt).
  */
-import sql, { type Db } from '@/lib/db';
+import { withTenant, type Db } from '@/lib/db';
 import { trialDays, type BillingInterval } from '@/lib/billing/pricing';
 
 export const GRACE_DAYS = 7;
@@ -50,7 +50,8 @@ export async function countBillableSeats(db: Db, companyId: string): Promise<num
   return row.n as number;
 }
 
-export async function getEntitlement(companyId: string, db: Db = sql): Promise<Entitlement> {
+export async function getEntitlement(companyId: string, db?: Db): Promise<Entitlement> {
+  if (!db) return withTenant(companyId, tx => getEntitlement(companyId, tx));
   const [company] = await db`
     SELECT billing_exempt, signup_pending,
            COALESCE(trial_ends_at, created_at + make_interval(days => ${trialDays()})) AS trial_ends_at
@@ -91,7 +92,7 @@ export async function getEntitlement(companyId: string, db: Db = sql): Promise<E
 }
 
 /** Schreibzugriff verweigern, wenn nur noch gelesen werden darf. */
-export async function assertWritable(companyId: string, db: Db = sql): Promise<void> {
+export async function assertWritable(companyId: string, db?: Db): Promise<void> {
   const e = await getEntitlement(companyId, db);
   if (e.state === 'unverified') {
     throw new BillingError(

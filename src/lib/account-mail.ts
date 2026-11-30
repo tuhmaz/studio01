@@ -2,7 +2,7 @@
  * Konto-E-Mails: Einladung, Passwort vergessen, Bestätigung der Adresse.
  * Links zeigen immer auf NEXT_PUBLIC_APP_URL (siehe src/lib/mail.ts).
  */
-import sql from '@/lib/db';
+import { systemSql } from '@/lib/db';
 import { issueToken } from '@/lib/auth-tokens';
 import { appUrl, inviteMail, mailEnabled, resetMail, sendMail, verifyMail } from '@/lib/mail';
 
@@ -19,7 +19,7 @@ function link(path: string, token: string): string {
 }
 
 async function loadUser(userId: string) {
-  const [user] = await sql`
+  const [user] = await systemSql`
     SELECT u.id::text AS id, u.company_id, u.name, u.email, u.role, c.name AS company_name, c.is_demo
       FROM users u JOIN companies c ON c.id = u.company_id
      WHERE u.id = ${userId}
@@ -51,7 +51,7 @@ export async function sendInvite(userId: string, invitedBy: { userId: string; na
  */
 export async function requestPasswordReset(email: string): Promise<boolean> {
   if (!mailEnabled()) throw new MailDisabledError();
-  const [user] = await sql`
+  const [user] = await systemSql`
     SELECT id::text AS id, company_id, name, email FROM users
      WHERE lower(email) = ${email.trim().toLowerCase()} AND can_login_with_password IS NOT FALSE
        AND (contract_end IS NULL OR contract_end >= (NOW() AT TIME ZONE 'Europe/Berlin')::date)

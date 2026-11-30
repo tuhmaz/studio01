@@ -8,7 +8,7 @@
  *  - Je Einsatz (bzw. Einzeleintrag) nur einmal – dedupe_key.
  *  - Einträge älter als 72 h werden ignoriert (sind ohnehin Nacharbeit im Büro).
  */
-import sql, { withTenant } from '@/lib/db';
+import { systemSql, withTenant } from '@/lib/db';
 import { LEAD_ROLES } from '@/lib/team-lead';
 import { createNotifications, officeUserIds, type NewNotification } from '@/lib/notifications';
 
@@ -29,14 +29,14 @@ interface OpenEntry {
 }
 
 export async function remindOpenShifts({ hours = reminderHours(), now = new Date() } = {}): Promise<number> {
-  const entries = (await sql`
+  const entries = (await systemSql`
     SELECT te.id, te.company_id, te.employee_id::text AS employee_id, u.name AS employee_name,
            te.job_assignment_id, te.clock_in_datetime,
            coalesce(s.name, a.title, '—') AS site,
            (SELECT array_agg(l.id::text) FROM users l
              WHERE l.company_id = te.company_id
                AND l.id::text = ANY(a.assigned_worker_ids)
-               AND l.role IN ${sql(LEAD_ROLES as unknown as string[])}) AS lead_ids
+               AND l.role IN ${systemSql(LEAD_ROLES as unknown as string[])}) AS lead_ids
       FROM time_entries te
       JOIN users u ON u.id = te.employee_id
       LEFT JOIN job_assignments a ON a.id = te.job_assignment_id AND a.company_id = te.company_id

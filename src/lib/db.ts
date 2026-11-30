@@ -9,9 +9,11 @@ declare global {
   // Prevent multiple connections in dev (hot-reload)
   // eslint-disable-next-line no-var
   var __pgPool: ReturnType<typeof postgres> | undefined;
+  // eslint-disable-next-line no-var
+  var __pgSystemPool: ReturnType<typeof postgres> | undefined;
 }
 
-function createPool() {
+function createPool(system = false) {
   const host = process.env.DB_HOST;
   if (!host) {
     throw new Error(
@@ -26,8 +28,12 @@ function createPool() {
     username: (process.env.DB_USERNAME ?? process.env.DB_USER)!,
     password: process.env.DB_PASSWORD!,
     ssl:      false,
-    max:      10,
+    max:      system ? 4 : 10,
     idle_timeout: 30,
+    // Startup parameter of every connection in the system pool. The row-level
+    // security policies (db/migrations/0018_strict_tenant_isolation.sql) only
+    // let unscoped queries through on such connections.
+    ...(system ? { connection: { 'app.system': 'on' } } : {}),
     connect_timeout: 10,
     transform: {
       undefined: null,
@@ -56,16 +62,36 @@ function pool(): Pool {
   return globalThis.__pgPool ?? (globalThis.__pgPool = createPool());
 }
 
-const sql = new Proxy(function lazySql() {} as unknown as Pool, {
-  apply: (_target, _this, args) => (pool() as unknown as (...a: unknown[]) => unknown)(...args),
-  get: (_target, prop) => {
-    const real = pool() as unknown as Record<PropertyKey, unknown>;
-    const value = real[prop];
-    return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(real) : value;
-  },
-}) as Pool;
+function systemPool(): Pool {
+  return globalThis.__pgSystemPool ?? (globalThis.__pgSystemPool = createPool(true));
+}
+
+function lazy(get: () => Pool): Pool {
+  return new Proxy(function lazySql() {} as unknown as Pool, {
+    apply: (_target, _this, args) => (get() as unknown as (...a: unknown[]) => unknown)(...args),
+    get: (_target, prop) => {
+      const real = get() as unknown as Record<PropertyKey, unknown>;
+      const value = real[prop];
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(real) : value;
+    },
+  }) as Pool;
+}
+
+/**
+ * The tenant pool. Queries on it only see rows inside withTenant(); a query
+ * without a company scope sees no tenant rows and cannot write any.
+ */
+const sql = lazy(pool);
 
 export default sql;
+
+/**
+ * The system pool, for work that legitimately spans companies: finding a user
+ * by email at login, token lookups, cron jobs, payment webhooks, the platform
+ * console. Row-level security lets these connections see every company, so
+ * use it only where no single company is known yet — otherwise withTenant().
+ */
+export const systemSql = lazy(systemPool);
 
 export type Db = ReturnType<typeof postgres> | postgres.TransactionSql;
 
@@ -75,8 +101,8 @@ export type Db = ReturnType<typeof postgres> | postgres.TransactionSql;
  * Sets the transaction-local setting `app.company_id`, which the row-level
  * security policies (db/migrations/0002_row_level_security.sql) use to hide
  * and protect every row of other companies. Use the `tx` passed to `fn` for
- * all queries of the request; queries made on the global `sql` pool run
- * outside the scope and are not protected by the policies.
+ * all queries of the request; queries made on the global `sql` pool outside
+ * a scope see no tenant rows at all (migration 0018).
  */
 export async function withTenant<T>(
   companyId: string,
@@ -87,4 +113,16 @@ export async function withTenant<T>(
     await tx`SELECT set_config('app.company_id', ${companyId}, true)`;
     return fn(tx);
   }) as Promise<T>;
+}
+
+type Query = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<postgres.RowList<postgres.Row[]>>;
+
+/**
+ * A single query scoped to one company, for call sites that need just one
+ * statement: `await tenantSql(companyId)\`SELECT …\``. Several statements that
+ * belong together still go through withTenant().
+ */
+export function tenantSql(companyId: string): Query {
+  return (strings, ...values) =>
+    withTenant(companyId, tx => (tx as unknown as Query)(strings, ...values));
 }

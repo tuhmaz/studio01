@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
-import sql from '@/lib/db';
+// Test fixtures seed and inspect every company, like a maintenance script.
+import { systemSql as sql } from '@/lib/db';
 import { createTokenString } from '@/lib/auth-server';
 import type { Role } from '@/lib/permissions';
 

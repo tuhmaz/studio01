@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import sql from '@/lib/db';
+import { tenantSql } from '@/lib/db';
 import { getSession } from '@/lib/auth-server';
 import { mailEnabled } from '@/lib/mail';
 import { getEntitlement } from '@/lib/billing/entitlement';
@@ -10,7 +10,7 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ error: 'Nicht authentifiziert' }, { status: 401 });
   }
-  const [row] = await sql`
+  const [row] = await tenantSql(session.companyId)`
     SELECT u.email_verified_at, c.is_demo, c.demo_expires_at
       FROM users u JOIN companies c ON c.id = u.company_id WHERE u.id = ${session.userId}
   `;

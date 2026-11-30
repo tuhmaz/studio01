@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import sql from '@/lib/db';
+import { tenantSql } from '@/lib/db';
 import { createSession, getSession } from '@/lib/auth-server';
 import { writeAuditLog } from '@/lib/audit';
 import { getRequestIp, getUserAgent } from '@/lib/request-context';
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Das neue Passwort muss sich vom aktuellen Passwort unterscheiden' }, { status: 400 });
   }
 
-  const [user] = await sql`
+  const [user] = await tenantSql(session.companyId)`
     SELECT id, company_id, name, email, role, password_hash, can_login_with_password
       FROM public.users
      WHERE id = ${session.userId}
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
   }
 
   const hash = await bcrypt.hash(newPassword, 12);
-  const [updatedUser] = await sql`
+  const [updatedUser] = await tenantSql(session.companyId)`
     UPDATE public.users
        SET password_hash = ${hash},
            password_changed_at = date_trunc('second', NOW())

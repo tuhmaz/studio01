@@ -9,7 +9,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import sql, { withTenant } from '@/lib/db';
+import { systemSql, withTenant } from '@/lib/db';
 import { seedSampleData } from '@/lib/sample-data';
 
 export const DEMO_HOURS = 24;
@@ -25,7 +25,7 @@ export class DemoError extends Error {
 }
 
 export async function isDemoCompany(companyId: string): Promise<boolean> {
-  const [row] = await sql`SELECT is_demo FROM companies WHERE id = ${companyId}`;
+  const [row] = await systemSql`SELECT is_demo FROM companies WHERE id = ${companyId}`;
   return !!row?.is_demo;
 }
 
@@ -37,7 +37,7 @@ export function demoEmail(companyId: string, email: string): string {
 
 export async function createDemo(): Promise<{ companyId: string; user: { id: string; name: string; email: string } }> {
   if (!demoEnabled()) throw new DemoError('Die Live-Demo ist derzeit nicht verfügbar.', 404);
-  const [{ n }] = await sql`SELECT count(*)::int AS n FROM companies WHERE is_demo AND demo_expires_at > NOW()`;
+  const [{ n }] = await systemSql`SELECT count(*)::int AS n FROM companies WHERE is_demo AND demo_expires_at > NOW()`;
   if (n >= maxActive()) throw new DemoError('Gerade nutzen sehr viele Besucher die Demo. Bitte in einigen Minuten erneut versuchen.', 503);
 
   const companyId = `demo-${randomBytes(5).toString('hex')}`;
@@ -64,7 +64,7 @@ export async function createDemo(): Promise<{ companyId: string; user: { id: str
 
 /** Abgelaufene Demos samt allen Daten löschen. */
 export async function cleanupDemos(limit = 50): Promise<number> {
-  const expired = await sql`
+  const expired = await systemSql`
     SELECT id FROM companies WHERE is_demo AND demo_expires_at < NOW() ORDER BY demo_expires_at LIMIT ${limit}
   `;
   for (const { id } of expired) await purgeCompany(id as string, 'demo');
@@ -93,7 +93,7 @@ export async function purgeCompany(id: string, kind: 'demo' | 'unverified'): Pro
 
 /** Selbstregistrierungen, deren E-Mail nach 7 Tagen nicht bestätigt ist, löschen. */
 export async function cleanupUnverifiedSignups(days = 7, limit = 50): Promise<number> {
-  const stale = await sql`
+  const stale = await systemSql`
     SELECT id FROM companies
      WHERE signup_pending AND created_at < NOW() - make_interval(days => ${days})
      ORDER BY created_at LIMIT ${limit}

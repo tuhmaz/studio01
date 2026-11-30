@@ -10,7 +10,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { after } from 'next/server';
-import sql, { type Db } from '@/lib/db';
+import { systemSql, type Db } from '@/lib/db';
 import { notifyLang, renderNotification, type NotificationKind } from '@/lib/notification-texts';
 
 export interface NewNotification {
@@ -169,7 +169,7 @@ interface PushMessage {
  */
 export async function deliverPendingPush(): Promise<{ sent: number; failed: number; removedTokens: number }> {
   if (process.env.PUSH_DISABLED === '1') return { sent: 0, failed: 0, removedTokens: 0 };
-  const claimed = await sql`
+  const claimed = await systemSql`
     UPDATE notifications SET pushed_at = NOW()
      WHERE id IN (
        SELECT id FROM notifications
@@ -183,8 +183,8 @@ export async function deliverPendingPush(): Promise<{ sent: number; failed: numb
   if (!claimed.length) return { sent: 0, failed: 0, removedTokens: 0 };
 
   const userIds = [...new Set(claimed.map(n => n.user_id as string))];
-  const tokens = await sql`
-    SELECT token, user_id::text AS user_id, lang FROM push_tokens WHERE user_id::text = ANY(${sql.array(userIds)}::text[])
+  const tokens = await systemSql`
+    SELECT token, user_id::text AS user_id, lang FROM push_tokens WHERE user_id::text = ANY(${systemSql.array(userIds)}::text[])
   `;
   const byUser = new Map<string, Array<{ token: string; lang: string }>>();
   tokens.forEach(t => byUser.set(t.user_id, [...(byUser.get(t.user_id) ?? []), { token: t.token, lang: t.lang }]));
@@ -238,8 +238,8 @@ export async function deliverPendingPush(): Promise<{ sent: number; failed: numb
     }
   }
 
-  if (deadTokens.size) await sql`DELETE FROM push_tokens WHERE token = ANY(${sql.array([...deadTokens])}::text[])`;
-  if (retry.size) await sql`UPDATE notifications SET pushed_at = NULL WHERE id = ANY(${sql.array([...retry])}::text[])`;
+  if (deadTokens.size) await systemSql`DELETE FROM push_tokens WHERE token = ANY(${systemSql.array([...deadTokens])}::text[])`;
+  if (retry.size) await systemSql`UPDATE notifications SET pushed_at = NULL WHERE id = ANY(${systemSql.array([...retry])}::text[])`;
   return { sent, failed, removedTokens: deadTokens.size };
 }
 

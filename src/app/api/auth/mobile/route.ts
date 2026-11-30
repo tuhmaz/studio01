@@ -8,7 +8,7 @@ import { fmtDate } from '@/lib/employment';
 import bcrypt from 'bcryptjs';
 import { createTokenString, verifyTokenString, revokeUserSessions } from '@/lib/auth-server';
 import { writeAuditLog } from '@/lib/audit';
-import sql from '@/lib/db';
+import { systemSql } from '@/lib/db';
 import { getRequestIp, getUserAgent } from '@/lib/request-context';
 
 const WINDOW_MS = 10 * 60 * 1000;
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Zu viele Anmeldeversuche. Bitte spaeter erneut versuchen.' }, { status: 429 });
     }
 
-    const [user] = await sql`
+    const [user] = await systemSql`
       SELECT u.id, u.company_id, u.name, u.email, u.password_hash, u.role,
              u.can_login_with_password, c.name as company_name,
              u.contract_end, (u.contract_end IS NOT NULL AND u.contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
-    await sql`UPDATE public.users SET last_login = NOW() WHERE id = ${user.id}`;
+    await systemSql`UPDATE public.users SET last_login = NOW() WHERE id = ${user.id}`;
 
     const token = await createTokenString({
       userId: user.id,

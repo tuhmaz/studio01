@@ -12,7 +12,7 @@ import { mailEnabled } from '@/lib/mail';
 import { sendInvite } from '@/lib/account-mail';
 import { generatePassword } from '@/lib/import/run';
 import { NextRequest, NextResponse } from 'next/server';
-import sql, { withTenant } from '@/lib/db';
+import { systemSql, withTenant } from '@/lib/db';
 import { hasPermission } from '@/lib/permissions';
 import { getRequestIp, getRequestSession, getUserAgent } from '@/lib/request-context';
 import { writeAuditLog } from '@/lib/audit';
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     if (password.length < MIN_PASSWORD_LENGTH) throw new PortalError(`Passwort muss mindestens ${MIN_PASSWORD_LENGTH} Zeichen haben.`);
 
     // E-Mails sind systemweit eindeutig (Login über die E-Mail).
-    const [existing] = await sql`SELECT id FROM public.users WHERE lower(email) = ${email} LIMIT 1`;
+    const [existing] = await systemSql`SELECT id FROM public.users WHERE lower(email) = ${email} LIMIT 1`;
     if (existing) throw new PortalError('Diese E-Mail-Adresse ist bereits registriert.', 409);
 
     const passwordHash = await bcrypt.hash(password, 12);
