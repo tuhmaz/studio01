@@ -11,6 +11,7 @@ import {
   type PayslipCalc,
   type PayrollWarning,
 } from './engine';
+import { payrollYearStatus, requirePap } from './years';
 
 export class PayrollError extends Error {
   constructor(message: string, public readonly status = 400) { super(message); }
@@ -206,6 +207,9 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
   const window = workWindow(year, month);
   const users = await loadPayrollEmployees(db, companyId, year, month, employeeIds);
   const minutes = await loadWorkedMinutes(db, companyId, window.from, window.to);
+  // Amtlicher PAP des Jahres (mitgeliefert oder nachgeladen) und Freigabestand der Werte.
+  const pap = await requirePap(year, db);
+  const status = await payrollYearStatus(year, db, pap);
   const out: ComputedPayslip[] = [];
   for (const u of users) {
     const employee = toEmployeeMaster(u);
@@ -213,7 +217,7 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
       year, month, employee, company: settings,
       workedMinutes: minutes.get(employee.id) ?? 0,
       zeitkontoBefore: await zeitkontoBefore(db, companyId, u, year, month),
-    });
+    }, { pap, provisionalConfirmed: !!status.confirmed });
     if (!calc) continue;
     out.push({ employee, snapshot: { calc, employee, company, workWindow: window } });
   }
@@ -292,9 +296,23 @@ export async function finalizePayslips(db: Db, companyId: string, actorId: strin
      ORDER BY year, month
   ` as unknown as PayslipRow[];
   const result: FinalizeResult = { finalized: [], blocked: [] };
+  const years = new Map<number, Awaited<ReturnType<typeof payrollYearStatus>>>();
   for (const d of drafts) {
     const reasons = (d.data.calc.warnings as PayrollWarning[])
       .filter(w => BLOCKING_WARNINGS.has(w.code)).map(w => w.text);
+    // Rechtsstand des Jahres zum Zeitpunkt des Abschlusses prüfen, nicht der Berechnung.
+    const year = Number(d.year);
+    if (!years.has(year)) years.set(year, await payrollYearStatus(year, db));
+    const status = years.get(year)!;
+    if (!status.finalizable) {
+      reasons.push(`Rechenwerte ${year} noch nicht endgültig: ${status.missing.join('; ')}.`);
+    } else if (status.provisional.length && d.data.calc.warnings.some((w: PayrollWarning) => w.code === 'provisional_values')) {
+      reasons.push('Die Rechenwerte wurden inzwischen bestätigt – bitte den Entwurf neu berechnen.');
+    }
+    const usedSha = d.data.calc.pap?.sha256;
+    if (status.pap && usedSha && usedSha !== status.pap.sha256) {
+      reasons.push(`Inzwischen gilt eine neue Fassung des Lohnsteuer-PAP ${year} (Stand ${status.pap.stand ?? '—'}) – bitte den Entwurf neu berechnen.`);
+    }
     if (reasons.length) {
       result.blocked.push({ id: d.id, name: d.data.employee.name, reasons });
       continue;

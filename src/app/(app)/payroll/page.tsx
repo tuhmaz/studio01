@@ -216,6 +216,28 @@ export default function PayrollPage() {
           </div>
         )}
 
+        {!data?.unsupported && data?.yearStatus && data.yearStatus.ready && !data.yearStatus.finalizable && (
+          <div className="rounded-2xl border border-sky-300 bg-sky-50 p-4 text-sky-950 flex gap-3">
+            <Info className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Vorläufige Rechenwerte {year} – Entwürfe ja, Abschluss noch nicht</p>
+              <p className="text-sm">
+                Einige Werte für {year} waren bei der Hinterlegung noch nicht endgültig verkündet. Sie können Entwürfe rechnen
+                und prüfen; abschließen lässt sich die Abrechnung, sobald die Werte bestätigt sind:
+              </p>
+              <ul className="text-sm list-disc pl-5 mt-1">
+                {data.yearStatus.provisional.map(p => <li key={p.field}>{p.note}</li>)}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {data?.yearStatus?.pap && (
+          <p className="text-xs text-muted-foreground -mt-2">
+            Lohnsteuer nach amtlichem Programmablaufplan {year} des BMF{data.yearStatus.pap.stand ? ` (Stand ${data.yearStatus.pap.stand})` : ''}.
+          </p>
+        )}
+
         {/* Kennzahlen */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {[
@@ -341,7 +363,7 @@ export default function PayrollPage() {
               Programmablaufplan des BMF; Sozialversicherung mit den Rechengrößen {year} (Beitragsbemessungsgrenzen, Übergangsbereich mit Faktor F,
               Minijob-Pauschalen, PV-Kinderstaffel). Stundenlöhne aus der genehmigten Zeiterfassung vom 21. des Vormonats bis zum 20.</span></p>
             <p className="flex gap-2"><Lock className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
-              <span><b className="text-foreground">Minijob:</b> Stunden über der 603-€-Grenze werden nicht bar ausgezahlt, sondern ins Arbeitszeitkonto
+              <span><b className="text-foreground">Minijob:</b> Stunden über der Minijob-Grenze{data?.yearStatus?.minijobGrenze ? ` (${data.yearStatus.minijobGrenze} €)` : ''} werden nicht bar ausgezahlt, sondern ins Arbeitszeitkonto
               übertragen und in schwächeren Monaten vergütet (schriftliche Vereinbarung nötig, Ausgleich innerhalb von 12 Monaten).</span></p>
             <p className="flex gap-2"><FileText className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
               <span><b className="text-foreground">Meldungen:</b> SV-Meldungen (DEÜV), Beitragsnachweise und Lohnsteuer-Anmeldung übermittelt Ihr

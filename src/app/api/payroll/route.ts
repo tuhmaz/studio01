@@ -17,7 +17,8 @@ import { getRequestSession, getRequestIp, getUserAgent } from '@/lib/request-con
 import { hasPermission } from '@/lib/permissions';
 import { writeAuditLog } from '@/lib/audit';
 import { assertWritable, BillingError } from '@/lib/billing/entitlement';
-import { PayrollYearUnsupportedError, supportedPayrollYears } from '@/lib/payroll/params';
+import { PayrollYearUnsupportedError, paramYears } from '@/lib/payroll/params';
+import { payrollYearStatus } from '@/lib/payroll/years';
 import {
   PayrollError,
   calcSummary,
@@ -125,7 +126,8 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({
             data: {
               year, month, workWindow: workWindow(year, month), employees, unsupported,
-              supportedYears: supportedPayrollYears(), legacyCount: legacy.n,
+              supportedYears: paramYears(), legacyCount: legacy.n,
+              yearStatus: await payrollYearStatus(year, db),
             },
           });
         }

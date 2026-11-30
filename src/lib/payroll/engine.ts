@@ -2,18 +2,19 @@
  * Entgeltabrechnung (Brutto → Netto → Auszahlung) für einen Kalendermonat.
  *
  * - Lohnsteuer, Solidaritätszuschlag und Kirchensteuer-Bemessung über den
- *   amtlichen BMF-Programmablaufplan (`lohnsteuerrechner`).
+ *   amtlichen BMF-Programmablaufplan (XML-Pseudocode, ./pap).
  * - Sozialversicherung nach SGB IV/V/VI/XI inkl. Übergangsbereich (§ 20 Abs. 2a
  *   SGB IV), Minijob (§ 8 SGB IV) und anteiligen Monaten (SV-Tage).
  * - Arbeitgeberkosten inkl. Umlagen U1/U2 und Insolvenzgeldumlage.
  *
  * Reine Funktion ohne Datenbank, damit sie vollständig testbar ist.
  */
-import { calculate, type LohnsteuerInputs } from 'lohnsteuerrechner';
+import { bundledPap, runKnown, type ResolvedPap } from './pap/programs';
 
 import {
   KIRCHENSTEUER_SATZ,
   KIRCHENSTEUER_SATZ_STANDARD,
+  PayrollYearUnsupportedError,
   payrollParams,
   type PayrollYearParams,
 } from './params';
@@ -145,7 +146,16 @@ export interface PayslipCalc {
   arbeitgeber: EmployerCosts;
   steuer: { klasse: number; kinderfreibetraege: number; konfession: string | null; kirchensteuerSatz: number };
   rates: { kvGesamt: number; kvZusatz: number; pvArbeitnehmer: number; rv: number; av: number };
+  /** Verwendeter Lohnsteuer-PAP (Nachweis, welche amtliche Fassung gerechnet hat). */
+  pap?: { name: string; stand: string | null; source: string; sha256: string };
   warnings: PayrollWarning[];
+}
+
+export interface CalcOptions {
+  /** Lohnsteuer-PAP des Jahres; ohne Angabe der mitgelieferte. */
+  pap?: ResolvedPap | null;
+  /** Vorläufige Rechenwerte des Jahres vom Plattformbetreiber bestätigt. */
+  provisionalConfirmed?: boolean;
 }
 
 // ─── Hilfen ───────────────────────────────────────────────────────────────────
@@ -189,9 +199,11 @@ const fromCents = (v: number) => v / 100;
 
 // ─── Hauptfunktion ────────────────────────────────────────────────────────────
 
-export function calculatePayslip(input: PayslipInput): PayslipCalc | null {
+export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): PayslipCalc | null {
   const { year, month, employee: e, company } = input;
   const P = payrollParams(year);
+  const pap = opts.pap === undefined ? bundledPap(year) : opts.pap;
+  if (!pap) throw new PayrollYearUnsupportedError(year, `Für ${year} liegt der amtliche Lohnsteuer-Programmablaufplan des BMF noch nicht vor.`);
   const employed = employmentInMonth(year, month, e.contractStart, e.contractEnd);
   if (!employed) return null;
 
@@ -384,7 +396,7 @@ export function calculatePayslip(input: PayslipInput): PayslipCalc | null {
     if (steuerbrutto > 0) {
       const daily = !employed.fullMonth;
       const divisor = daily ? employed.steuerTage : 1;
-      const inputs: LohnsteuerInputs = {
+      const inputs: Record<string, number> = {
         LZZ: daily ? 4 : 2,
         RE4: toCents(steuerbrutto / divisor),
         STKL: taxClass,
@@ -400,7 +412,7 @@ export function calculatePayslip(input: PayslipInput): PayslipCalc | null {
         KRV: 0,
         ALV: 0,
       };
-      const r = calculate(year, inputs);
+      const r = runKnown(pap.program, inputs);
       an.lohnsteuer = round2(fromCents(Math.round(r.LSTLZZ)) * divisor);
       an.soli = round2(fromCents(Math.round(r.SOLZLZZ)) * divisor);
       const bk = fromCents(Math.round(r.BK)) * divisor;
@@ -425,6 +437,11 @@ export function calculatePayslip(input: PayslipInput): PayslipCalc | null {
     : (e.krankenkasse?.trim() || '—');
 
   // ── 8. Plausibilität ───────────────────────────────────────────────────────
+  if (P.provisional && !opts.provisionalConfirmed) {
+    warn('warn', 'provisional_values',
+      `Vorläufige Rechenwerte ${year}: ${Object.values(P.provisional).join('; ')}. ` +
+      'Abschließen ist erst möglich, wenn die Werte nach der Verkündung bestätigt sind.');
+  }
   if (!e.svNr) warn('warn', 'svnr_missing', 'Sozialversicherungsnummer fehlt (Pflichtangabe nach EBV).');
   if (category !== 'MINIJOB' && !e.krankenkasse) warn('error', 'kk_missing', 'Krankenkasse (Einzugsstelle) fehlt.');
   if (e.paymentMethod === 'UEBERWEISUNG' && !e.iban) warn('warn', 'iban_missing', 'IBAN fehlt – Überweisung nicht möglich.');
@@ -461,6 +478,7 @@ export function calculatePayslip(input: PayslipInput): PayslipCalc | null {
     arbeitgeber: { ...ag, total: agTotal, gesamtkosten: round2(gesamtbrutto + agTotal + pkvZuschuss) },
     steuer: { klasse: taxClass, kinderfreibetraege: e.kinderfreibetraege || 0, konfession: e.konfession || null, kirchensteuerSatz: kirchenpflichtig ? kistSatz : 0 },
     rates: { kvGesamt, kvZusatz, pvArbeitnehmer: pvAnSatz, rv: P.rv / 2, av: P.av / 2 },
+    pap: { name: pap.program.name, stand: pap.stand, source: pap.source, sha256: pap.sha256 },
     warnings,
   };
 }

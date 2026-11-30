@@ -12,6 +12,7 @@ import {
   Play, Plus, Search, Send, ShieldCheck, ShieldOff, Trash2, UserCheck,
 } from 'lucide-react';
 import { Shell } from '@/components/layout/Shell';
+import { PayrollYearsCard } from '@/components/platform/PayrollYearsCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -411,6 +412,8 @@ export default function PlatformPage() {
             </div>
           )}
         </Card>
+
+        {userProfile?.platformAdmin && <PayrollYearsCard />}
 
         <p className="text-xs text-muted-foreground flex gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
