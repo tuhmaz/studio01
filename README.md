@@ -54,6 +54,26 @@ legitimately spans companies (login by email, token lookup, cron jobs, payment
 webhooks, the platform console) uses `systemSql`, a separate pool whose
 connections carry `app.system=on`. Use it only where no single company is known.
 
+### Operating securely
+
+* **Database role:** the app must connect as a role without `SUPERUSER` and
+  `BYPASSRLS`; otherwise row-level security does nothing. The app logs a loud
+  error at start if it detects such a role.
+* **Reverse proxy:** run behind nginx (or similar) with HTTPS, set
+  `proxy_set_header X-Real-IP $remote_addr;`, and start the app with
+  `HOST=127.0.0.1` so it is reachable only through the proxy. Rate limits
+  (login, password reset, sign-up, demo) use that IP; the first
+  `X-Forwarded-For` entry is client-controlled and ignored.
+* **Login:** 5 failed attempts per IP and address in 10 minutes, 20 per address
+  and hour (from anywhere), 50 per IP; unknown addresses take the same time as
+  known ones.
+* **Headers:** every response carries `X-Frame-Options`, a
+  `frame-ancestors 'none'` CSP, `nosniff`, `Referrer-Policy`, and in production
+  HSTS. Writing API requests from foreign browser origins are rejected (CSRF);
+  request bodies are capped at `MAX_REQUEST_BYTES` (25 MB).
+* **Approved working times** can only be changed or deleted by roles that may
+  approve them (`time_entries.approve`).
+
 ### Company data: export and deletion
 
 * **Export:** administrators download everything of their company as a ZIP

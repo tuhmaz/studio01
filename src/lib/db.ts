@@ -59,7 +59,29 @@ type Pool = ReturnType<typeof postgres>;
 // Singleton — survives hot-reloads in dev. Created on first use, not on import,
 // so `next build` can load route modules without database credentials.
 function pool(): Pool {
-  return globalThis.__pgPool ?? (globalThis.__pgPool = createPool());
+  if (!globalThis.__pgPool) {
+    globalThis.__pgPool = createPool();
+    warnIfPrivileged(globalThis.__pgPool);
+  }
+  return globalThis.__pgPool;
+}
+
+/**
+ * Superuser und BYPASSRLS-Rollen umgehen die Zeilensicherheit – dann wäre die
+ * Mandantentrennung in der Datenbank wirkungslos. Laut melden, nicht abbrechen.
+ */
+function warnIfPrivileged(p: Pool) {
+  p`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`
+    .then(([r]) => {
+      if (r?.rolsuper || r?.rolbypassrls) {
+        console.error(
+          '[db] SICHERHEIT: Die Anwendung verbindet sich als Superuser bzw. mit BYPASSRLS. ' +
+          'Die Zeilensicherheit (Mandantentrennung) greift so nicht. Bitte eine eigene Anwendungsrolle ' +
+          'ohne diese Rechte verwenden (siehe README, „Tenant isolation“).',
+        );
+      }
+    })
+    .catch(() => {});
 }
 
 function systemPool(): Pool {

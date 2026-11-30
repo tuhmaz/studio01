@@ -39,6 +39,16 @@ function requestHost(req: NextRequest) {
   return raw.split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
 }
 
+/** Anfrage von der eigenen Seite (gleicher Host, auch hinter dem Reverse Proxy). */
+function sameHost(origin: string, req: NextRequest): boolean {
+  try {
+    const raw = req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? '';
+    return new URL(origin).host.toLowerCase() === raw.split(',')[0].trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function marketingResponse(req: NextRequest, host: string, marketingHost: string): NextResponse {
   const { pathname, search } = req.nextUrl;
   if (host === `www.${marketingHost}`) {
@@ -61,7 +71,30 @@ function marketingResponse(req: NextRequest, host: string, marketingHost: string
   return NextResponse.redirect(`${appUrl.replace(/\/$/, '')}${pathname}${search}`, 307);
 }
 
+// Sicherheits-Header für jede Antwort (Seiten und API).
+function secure(res: NextResponse): NextResponse {
+  res.headers.set('X-Content-Type-Options', 'nosniff');
+  res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.headers.set('X-Frame-Options', 'DENY');
+  // Kein Einbetten in fremde Seiten (Clickjacking), keine Plugins, keine fremden Formularziele.
+  res.headers.set('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+  res.headers.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()');
+  res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  if (process.env.NODE_ENV === 'production') {
+    res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  return res;
+}
+
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/** Größte erlaubte Anfrage (Fotos kommen als Data-URL, max. 15 MB je Datei). */
+const MAX_BODY_BYTES = Number(process.env.MAX_REQUEST_BYTES) || 25 * 1024 * 1024;
+
 export function middleware(req: NextRequest) {
+  return secure(route(req));
+}
+
+function route(req: NextRequest): NextResponse {
   const { pathname } = req.nextUrl;
   const origin = req.headers.get('origin') ?? '';
 
@@ -82,7 +115,17 @@ export function middleware(req: NextRequest) {
   }
 
   const allowedOrigins = getAllowedOrigins();
-  const isAllowed = !origin || allowedOrigins.includes(origin);
+  const isAllowed = !origin || allowedOrigins.includes(origin) || sameHost(origin, req);
+
+  // CSRF: Schreibende Anfragen aus fremden Browser-Ursprüngen ablehnen. Ohne
+  // Origin-Header (App, Cron, Zahlungsanbieter) gilt die normale Anmeldung.
+  if (UNSAFE_METHODS.has(req.method) && !isAllowed) {
+    return NextResponse.json({ error: 'Ursprung nicht erlaubt' }, { status: 403 });
+  }
+  const length = Number(req.headers.get('content-length') ?? 0);
+  if (length > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: 'Anfrage zu groß' }, { status: 413 });
+  }
 
   if (req.method === 'OPTIONS') {
     if (!isAllowed) {
@@ -111,10 +154,6 @@ export function middleware(req: NextRequest) {
     res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Health-Secret');
     res.headers.set('Vary', 'Origin');
   }
-
-  res.headers.set('X-Content-Type-Options', 'nosniff');
-  res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.headers.set('X-Frame-Options', 'DENY');
 
   return res;
 }

@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import sql from '@/lib/db';
 
@@ -5,7 +7,11 @@ export async function GET(req: NextRequest) {
   const secret = process.env.HEALTHCHECK_SECRET;
   const requestedDetails = req.nextUrl.searchParams.get('details') === '1';
   const providedSecret = req.headers.get('x-health-secret');
-  const canShowDetails = Boolean(secret && providedSecret && providedSecret === secret);
+  const canShowDetails = Boolean(
+    secret && secret.length >= 16 && providedSecret
+    && providedSecret.length === secret.length
+    && timingSafeEqual(Buffer.from(providedSecret), Buffer.from(secret)),
+  );
 
   if (!requestedDetails || !canShowDetails) {
     return NextResponse.json({ status: 'ok' }, { status: 200 });

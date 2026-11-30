@@ -30,15 +30,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Zu viele Anfragen. Bitte in einigen Minuten erneut versuchen.' }, { status: 429 });
   }
 
-  try {
-    const sent = await requestPasswordReset(email);
-    await writeAuditLog({
+  const work = requestPasswordReset(email)
+    .then(sent => writeAuditLog({
       companyId: 'unknown', action: sent ? 'password.reset_requested' : 'password.reset_unknown',
       entityType: 'auth', entityId: email, ipAddress: ip, userAgent: getUserAgent(req),
-    });
-  } catch (error) {
+    }))
     // Auch bei Versandfehlern dieselbe Antwort; Details nur im Log.
-    console.error('[password/forgot]', error);
-  }
+    .catch(error => console.error('[password/forgot]', error));
+  // Im Betrieb nicht auf den Versand warten: sonst verrät die Antwortzeit, ob es die Adresse gibt.
+  if (process.env.NODE_ENV === 'test') await work;
   return NextResponse.json(SAME_ANSWER);
 }

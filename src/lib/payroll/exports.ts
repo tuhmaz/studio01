@@ -6,7 +6,9 @@ const de = (n: number) => n.toFixed(2).replace('.', ',');
 const hours = (min: number) => (min / 60).toFixed(2).replace('.', ',');
 
 function csvCell(v: unknown) {
-  const s = v == null ? '' : String(v);
+  let s = v == null ? '' : String(v);
+  // Text, den Excel als Formel ausführen würde (=, +, -, @ am Anfang), entschärfen – Zahlen bleiben Zahlen.
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = `'${s}`;
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

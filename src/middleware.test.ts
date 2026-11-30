@@ -43,3 +43,26 @@ describe('Marketing-Domain', () => {
     expect(rewriteOf(middleware(req('/', 'demo.mbj.news')))).toBeNull();
   });
 });
+
+describe('Sicherheit', () => {
+  const post = (origin: string | null, host = 'app.example.test', extra: Record<string, string> = {}) =>
+    middleware(new NextRequest('http://localhost/api/data', {
+      method: 'POST', headers: { host, ...(origin ? { origin } : {}), ...extra },
+    }));
+
+  it('lehnt schreibende Anfragen fremder Seiten ab (CSRF)', () => {
+    expect(post('https://boese.example').status).toBe(403);
+    expect(post('https://app.example.test').status).not.toBe(403);       // eigene Seite
+    expect(post(null).status).not.toBe(403);                              // App, Cron, Webhook
+  });
+
+  it('begrenzt die Anfragegröße', () => {
+    expect(post(null, 'app.example.test', { 'content-length': String(100 * 1024 * 1024) }).status).toBe(413);
+  });
+
+  it('setzt Sicherheits-Header auch auf Seiten', () => {
+    const res = middleware(new NextRequest('http://localhost/dashboard', { headers: { host: 'app.example.test' } }));
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  });
+});

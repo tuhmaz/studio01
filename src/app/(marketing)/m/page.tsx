@@ -15,6 +15,9 @@ import { retentionDays } from '@/lib/data-lifecycle';
 
 export const dynamic = 'force-dynamic';
 
+/** JSON für <script>: „<“ maskieren, damit kein Text das Script-Element beenden kann. */
+const ldJson = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+
 function Shot({ src, alt, priority = false }: { src: string; alt: string; priority?: boolean }) {
   return (
     <figure className="rounded-2xl bg-white shadow-[0_30px_80px_-20px_rgba(15,23,42,0.35)] ring-1 ring-slate-900/10 overflow-hidden">
@@ -120,8 +123,8 @@ export default function MarketingHome() {
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(faqLd) }} />
       <MarketingHeader />
       <main>
         {/* ── Hero ─────────────────────────────────────────────────────────── */}
