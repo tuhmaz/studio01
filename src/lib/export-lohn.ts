@@ -115,11 +115,16 @@ function period(month: number, year: number) {
   return { from: `${sy}-${pad2(sm + 1)}-21`, to: `${year}-${pad2(month + 1)}-20` };
 }
 
+/** Unterschrift im Feld x..x+w, unten auf der Linie (y+h), Seitenverhältnis des Bildes. */
 function addSignature(doc: jsPDF, dataUrl: string, x: number, y: number, w: number, h: number) {
-  const ratio = 340 / 160; // Seitenverhältnis des Unterschriftenfelds
-  const ih = Math.min(h, w / ratio);
-  const iw = ih * ratio;
-  try { doc.addImage(dataUrl, 'PNG', x + (w - iw) / 2, y + (h - ih) / 2, iw, ih); } catch { /* ohne Bild */ }
+  try {
+    const props = doc.getImageProperties(dataUrl);
+    const ratio = props.width > 0 && props.height > 0 ? props.width / props.height : 340 / 160;
+    const ih = Math.min(h, w / ratio);
+    const iw = ih * ratio;
+    // PNG mit Transparenz – kein weißer Kasten über Linie oder Text.
+    doc.addImage(dataUrl, 'PNG', x + (w - iw) / 2, y + h - ih, iw, ih);
+  } catch { /* ohne Bild */ }
 }
 
 interface Day {
@@ -294,7 +299,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
 
   // ── Zusammenfassung + Bestätigung (letzte Seite) ───────────────────────────
   y = (doc as any).lastAutoTable.finalY + 6;
-  const blockH = 58;
+  const blockH = 66;
   if (y + blockH > FOOTER_TOP - 2) {
     doc.addPage();
     drawHeader();
@@ -329,7 +334,10 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
   doc.setFont(font, 'normal').setFontSize(8.5).setTextColor(...INK);
   doc.text(doc.splitTextToSize('Die oben aufgeführten Arbeitszeiten sind vollständig und richtig erfasst.', bw), bx, y + 9.5);
 
-  const sigY = y + 32;
+  // Unterschriftszeile immer unterhalb der Zusammenfassung (die Unterschrift
+  // steht darüber und darf die Summen nicht überdecken).
+  const summaryEnd = (doc as any).lastAutoTable.finalY as number;
+  const sigY = Math.max(y + 32, summaryEnd + 18);
   doc.setDrawColor(...INK).setLineWidth(0.2);
   const cols = [
     { x: M, w: 50, label: 'Ort, Datum' },
@@ -341,7 +349,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     doc.setFont(font, 'normal').setFontSize(8).setTextColor(...MUTED);
     doc.text(c.label, c.x, sigY + 4);
   });
-  if (worker.signatureData) addSignature(doc, worker.signatureData, cols[1].x, sigY - 13, cols[1].w, 12);
+  if (worker.signatureData) addSignature(doc, worker.signatureData, cols[1].x, sigY - 14, cols[1].w, 13.5);
   if (company.city) {
     doc.setFontSize(9).setTextColor(...INK);
     doc.text(t(company.city), cols[0].x, sigY - 2);

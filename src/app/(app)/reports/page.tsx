@@ -332,18 +332,47 @@ function computeSiteStats(
 
 // ─── SVG → PNG Konvertierung (für jsPDF addImage) ────────────────────────────
 
-async function svgToPng(svgDataUrl: string, width = 400, height = 120): Promise<string> {
+/**
+ * Unterschrift (SVG aus der App) als PNG mit transparentem Hintergrund, auf
+ * die Striche zugeschnitten – im PDF liegt sie dann sauber auf der Linie,
+ * ohne weißen Kasten und ohne Verzerrung.
+ */
+async function svgToPng(svgDataUrl: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new window.Image();
     img.onload = () => {
+      const scale = 2;
+      const w = Math.max(1, Math.round((img.naturalWidth || 340) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 160) * scale));
       const canvas = document.createElement('canvas');
-      canvas.width  = width;
-      canvas.height = height;
+      canvas.width = w;
+      canvas.height = h;
       const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/png'));
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+
+      // Auf die gezeichneten Pixel zuschneiden (mit etwas Rand).
+      const { data } = ctx.getImageData(0, 0, w, h);
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (data[(y * w + x) * 4 + 3] > 10) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < 0) return resolve(canvas.toDataURL('image/png'));
+      const pad = 6 * scale;
+      minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+      maxX = Math.min(w - 1, maxX + pad); maxY = Math.min(h - 1, maxY + pad);
+      const out = document.createElement('canvas');
+      out.width = maxX - minX + 1;
+      out.height = maxY - minY + 1;
+      out.getContext('2d')!.drawImage(canvas, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
+      resolve(out.toDataURL('image/png'));
     };
     img.onerror = reject;
     img.src = svgDataUrl;
