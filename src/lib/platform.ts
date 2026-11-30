@@ -20,6 +20,7 @@ import { seedSampleData } from '@/lib/sample-data';
 import { companyIdFromName, EMAIL_RE } from '@/lib/signup';
 import { appUrl, mailEnabled } from '@/lib/mail';
 import { sendInvite } from '@/lib/account-mail';
+import { retentionStatus, type RetentionStatus } from '@/lib/data-lifecycle';
 
 export class PlatformError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -48,6 +49,7 @@ export interface PlatformCompany {
   users: number;
   lastLogin: string | null;
   entitlement: Pick<Entitlement, 'state' | 'readOnly' | 'seatsUsed' | 'seatLimit' | 'periodEnd' | 'interval' | 'cancelAtPeriodEnd'>;
+  retention: RetentionStatus;
 }
 
 export async function listCompanies(opts: { includeDemos?: boolean } = {}): Promise<PlatformCompany[]> {
@@ -70,6 +72,7 @@ export async function listCompanies(opts: { includeDemos?: boolean } = {}): Prom
   const out: PlatformCompany[] = [];
   for (const r of rows) {
     const e = await getEntitlement(r.id as string, systemSql);
+    const retention = await retentionStatus(r.id as string, systemSql);
     out.push({
       id: r.id, name: r.name,
       createdAt: new Date(r.created_at).toISOString(),
@@ -80,6 +83,7 @@ export async function listCompanies(opts: { includeDemos?: boolean } = {}): Prom
         state: e.state, readOnly: e.readOnly, seatsUsed: e.seatsUsed, seatLimit: e.seatLimit,
         periodEnd: e.periodEnd, interval: e.interval, cancelAtPeriodEnd: e.cancelAtPeriodEnd,
       },
+      retention,
     });
   }
   return out;
