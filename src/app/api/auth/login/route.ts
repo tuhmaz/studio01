@@ -1,48 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fmtDate } from '@/lib/employment';
-import bcrypt from 'bcryptjs';
 import { systemSql } from '@/lib/db';
 import { createSession } from '@/lib/auth-server';
 import { getRequestIp, getUserAgent } from '@/lib/request-context';
 import { writeAuditLog } from '@/lib/audit';
-
-const WINDOW_MS = 10 * 60 * 1000;
-const MAX_ATTEMPTS = 5;
-
-declare global {
-  // eslint-disable-next-line no-var
-  var __loginAttempts: Map<string, { count: number; resetAt: number }> | undefined;
-}
-
-const attempts = globalThis.__loginAttempts ?? (globalThis.__loginAttempts = new Map());
-
-function clientKey(req: NextRequest, email: string): string {
-  return `${getRequestIp(req) ?? 'unknown'}:${email.toLowerCase().trim()}`;
-}
-
-function isRateLimited(key: string): boolean {
-  const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    attempts.set(key, { count: 0, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  return entry.count >= MAX_ATTEMPTS;
-}
-
-function recordFailedAttempt(key: string): void {
-  const now = Date.now();
-  const entry = attempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    return;
-  }
-  entry.count += 1;
-}
-
-function clearAttempts(key: string): void {
-  attempts.delete(key);
-}
+import { checkPassword, clearLoginFailures, loginBlocked, recordLoginFailure } from '@/lib/login-guard';
 
 export async function POST(req: NextRequest) {
   const ipAddress = getRequestIp(req);
@@ -51,13 +13,12 @@ export async function POST(req: NextRequest) {
   try {
     const { email, password } = await req.json();
     const normalizedEmail = String(email ?? '').toLowerCase().trim();
-    const key = clientKey(req, normalizedEmail);
 
     if (!normalizedEmail || !password) {
       return NextResponse.json({ error: 'E-Mail und Passwort erforderlich' }, { status: 400 });
     }
 
-    if (isRateLimited(key)) {
+    if (loginBlocked(ipAddress, normalizedEmail)) {
       await writeAuditLog({
         companyId: 'unknown',
         action: 'login.rate_limited',
@@ -77,11 +38,10 @@ export async function POST(req: NextRequest) {
       LIMIT 1
     `;
 
-    const valid = user?.password_hash && user.can_login_with_password !== false
-      ? await bcrypt.compare(password, user.password_hash)
-      : false;
+    // Gleiche Rechenzeit mit und ohne Konto (keine Rückschlüsse auf registrierte Adressen).
+    const valid = await checkPassword(String(password), user?.can_login_with_password !== false ? user?.password_hash : null);
     if (!user || !valid) {
-      recordFailedAttempt(key);
+      recordLoginFailure(ipAddress, normalizedEmail);
       await writeAuditLog({
         companyId: user?.company_id ?? 'unknown',
         action: 'login.failed',
@@ -93,7 +53,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Ungültige Anmeldedaten' }, { status: 401 });
     }
 
-    clearAttempts(key);
+    clearLoginFailures(ipAddress, normalizedEmail);
     if (user.exited) {
       // Erst nach korrektem Passwort, damit niemand Austritte abfragen kann.
       return NextResponse.json(

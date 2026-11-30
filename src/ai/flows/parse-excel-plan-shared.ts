@@ -1,9 +1,7 @@
 /**
- * @fileOverview Gemeinsame Konstanten, Schemas und Hilfsfunktionen für die Tourplan-Analyse.
+ * @fileOverview Gemeinsame Konstanten, Typen und Hilfsfunktionen für die Tourplan-Analyse.
  * Optimiert für die Erkennung von Häufigkeiten (z.B. 4xJ, 1xW) und Monats-Markierungen.
  */
-
-import { z } from 'zod';
 
 export const GERMAN_MONTHS = [
   'Jan.', 'Feb. ', 'Mär.', 'Apr.', 'Mai', 'Jun.',
@@ -26,36 +24,31 @@ export const SERVICE_CODES = [
 ] as const;
 export type ServiceCode = typeof SERVICE_CODES[number];
 
-export const ServiceDetailSchema = z.object({
-  isActive: z.boolean().describe('True, wenn eine Markierung oder Frequenz vorhanden ist.'),
-  frequency: z.string().describe('Die Frequenz-Angabe (z.B. 4 X Jähr., 1 X Wöch.).').nullable(),
-  annualCount: z.number().describe('Anzahl der Einsätze pro Jahr basierend auf der Frequenz.').nullable(),
-  months: z.array(z.string()).describe('Liste der Monatsnamen, in denen die Leistung erbracht wird.'),
-});
+export interface ServiceDetail {
+  /** True, wenn eine Markierung oder Frequenz vorhanden ist. */
+  isActive: boolean;
+  /** Frequenz-Angabe, z. B. „4 X Jähr.“ */
+  frequency: string | null;
+  annualCount: number | null;
+  /** Monate, in denen die Leistung erbracht wird. */
+  months: string[];
+}
 
-export const JobSiteSchema = z.object({
-  id: z.string().describe('Objektnummer.'),
-  region: z.enum(['LR-39', 'LR-38']).describe('Region basierend auf dem Standort.'),
-  city: z.string().describe('Stadtname.'),
-  postalCode: z.string().optional(),
-  address: z.string().describe('Straße und Hausnummer.'),
-  name: z.string().describe('Objektname.'),
-  isRemote: z.boolean().describe('True, wenn >95km entfernt.'),
-  services: z.record(ServiceDetailSchema).describe('Mapping von Dienstleistungscodes auf Details.'),
-});
+export interface JobSiteFromPlan {
+  id: string;
+  region: 'LR-39' | 'LR-38';
+  city: string;
+  postalCode?: string;
+  address: string;
+  name: string;
+  /** True, wenn > 95 km entfernt. */
+  isRemote: boolean;
+  services: Record<string, ServiceDetail>;
+}
 
-export type JobSiteFromPlan = z.infer<typeof JobSiteSchema>;
-
-export const ParseExcelPlanOutputSchema = z.object({
-  sites: z.array(JobSiteSchema),
-});
-export type ParseExcelPlanOutput = z.infer<typeof ParseExcelPlanOutputSchema>;
-
-export const ParseExcelPlanInputSchema = z.object({
-  sheetName: z.string().describe('Name des Excel-Blatts.'),
-  rawRows: z.string().describe('JSON-String der Zeilendaten.'),
-});
-export type ParseExcelPlanInput = z.infer<typeof ParseExcelPlanInputSchema>;
+export interface ParseExcelPlanOutput {
+  sites: JobSiteFromPlan[];
+}
 
 export function normalizeMonth(m: string): GermanMonth | null {
   if (!m) return null;

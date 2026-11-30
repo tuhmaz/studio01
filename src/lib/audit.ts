@@ -17,6 +17,15 @@ export async function writeAuditLog(input: AuditInput): Promise<void> {
   try {
     const companyId = input.companyId ?? input.session?.companyId;
     if (!companyId) return;
+    if (companyId === 'unknown') {
+      // Ohne Firma (z. B. Anmeldeversuch mit unbekannter Adresse) gibt es kein
+      // Firmenprotokoll – ins Server-Log, damit Angriffe sichtbar bleiben.
+      console.warn('[audit]', JSON.stringify({
+        action: input.action, entity: input.entityType, id: input.entityId ?? null,
+        ip: input.ipAddress ?? null, at: new Date().toISOString(),
+      }));
+      return;
+    }
 
     await tenantSql(companyId)`
       INSERT INTO public.audit_logs (

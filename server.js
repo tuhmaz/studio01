@@ -43,7 +43,8 @@ app.prepare().then(() => {
       console.error(err);
       process.exit(1);
     })
-    .listen(port, () => {
-      console.log(`> Ready on http://${hostname}:${port}`);
+    // HOST=127.0.0.1, wenn nur der Reverse Proxy auf demselben Server zugreifen soll (empfohlen).
+    .listen(port, process.env.HOST || undefined, () => {
+      console.log(`> Ready on http://${process.env.HOST || hostname}:${port}`);
     });
 });

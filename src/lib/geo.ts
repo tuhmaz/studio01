@@ -26,7 +26,10 @@ export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, 
 /** Looks up one free-text address. Returns null when nothing is found. */
 export async function geocode(query: string): Promise<(GeoPoint & { label: string }) | null> {
   const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1&countrycodes=de`;
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'de' } });
+  const res = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'de' },
+    signal: globalThis.AbortSignal.timeout(10_000),
+  });
   if (!res.ok) return null;
   const data = await res.json();
   if (!Array.isArray(data) || !data.length) return null;
@@ -64,7 +67,7 @@ export async function geocodeAddress(parts: { address?: string | null; city?: st
 export async function drivingRoute(from: GeoPoint, to: GeoPoint): Promise<{ km: number; minutes: number } | null> {
   const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=false`;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: globalThis.AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
     const data = await res.json();
     const route = data?.routes?.[0];

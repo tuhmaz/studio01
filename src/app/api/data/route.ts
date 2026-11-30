@@ -169,12 +169,14 @@ function safeDataError(error: unknown): { message: string; status: number } {
   if (error instanceof EmploymentError) return { message: error.message, status: 400 };
   if (error instanceof BillingError) return { message: error.message, status: error.status };
   if (error instanceof PayrollFieldError) return { message: error.message, status: 400 };
+  if (error instanceof TimeEntryLockedError) return { message: error.message, status: 403 };
   // A database CHECK constraint rejected a value (e.g. an out-of-range setting).
   if ((error as { code?: string })?.code === '23514') return { message: 'Ungültiger Wert', status: 400 };
   const message = error instanceof Error ? error.message : String(error);
   if (message === 'Keine Berechtigung' || message.startsWith('Keine Berechtigung fuer Spalte')) return { message: 'Keine Berechtigung', status: 403 };
   if (
     message === 'select must be a string' ||
+    message === 'rangeFilters must be an array' ||
     message === 'data must be an object' ||
     message === 'update requires at least one filter' ||
     message === 'delete requires at least one filter' ||
@@ -220,7 +222,19 @@ function isSelfUserRead(table: TableName, filters: Filters | undefined, session:
   return table === 'users' && filters?.id === session.userId;
 }
 
+// Bankverbindung und Lohn-Einstellungen der Firma: nur, wer Lohn sieht oder die Firma pflegt.
+const COMPANY_PAYROLL_COLUMNS = new Set([
+  'betriebsnummer', 'payroll_u1_rate', 'payroll_u2_rate', 'payroll_overtime_pct',
+  'payroll_iban', 'payroll_bic', 'payroll_account_holder',
+]);
+const COMPANY_BASIC_COLUMNS = new Set([...TABLE_COLUMNS.companies].filter(c => !COMPANY_PAYROLL_COLUMNS.has(c)));
+
 function readableColumns(table: TableName, session: SessionPayload, filters?: Filters): Set<string> {
+  if (table === 'companies') {
+    return hasPermission(session, 'companies.update') || hasPermission(session, 'payroll.view')
+      ? TABLE_COLUMNS.companies as Set<string>
+      : COMPANY_BASIC_COLUMNS;
+  }
   if (table !== 'users') return TABLE_COLUMNS[table] as Set<string>;
   if (isSelfUserRead(table, filters, session)) return USER_SELF_COLUMNS;
 
@@ -235,7 +249,7 @@ function readableColumns(table: TableName, session: SessionPayload, filters?: Fi
 function selectFragment(table: TableName, select: unknown, session: SessionPayload, filters?: Filters) {
   const readable = readableColumns(table, session, filters);
   if (!select || select === '*') {
-    if (table !== 'users') return sql`*`;
+    if (table !== 'users' && table !== 'companies') return sql`*`;
     return Array.from(readable)
       .map(column => sql`${sql(column)}`)
       .reduce((a, b) => sql`${a}, ${b}`);
@@ -249,6 +263,20 @@ function selectFragment(table: TableName, select: unknown, session: SessionPaylo
     if (!readable.has(column)) throw new Error(`Keine Berechtigung fuer Spalte: ${column}`);
   });
   return columns.map(column => sql`${sql(column)}`).reduce((a, b) => sql`${a}, ${b}`);
+}
+
+/**
+ * Filter, Sortierung und Bereichsabfragen nur über Spalten, die die Rolle auch
+ * lesen darf – sonst ließen sich verborgene Werte (Gehalt, IBAN, Geburtsdatum)
+ * per Ja/Nein-Abfrage oder Sortierung erraten.
+ */
+function assertReadableColumn(table: TableName, column: string, session: SessionPayload, filters?: Filters) {
+  assertColumn(table, column);
+  if (!readableColumns(table, session, filters).has(column)) throw new Error(`Keine Berechtigung fuer Spalte: ${column}`);
+}
+
+function assertReadableFilters(table: TableName, requested: Filters, session: SessionPayload, scoped: Filters) {
+  for (const column of Object.keys(requested)) assertReadableColumn(table, column, session, scoped);
 }
 
 function filterConditions(table: TableName, filters: Filters) {
@@ -346,6 +374,24 @@ function assertTimeEntryStatusAllowed(rows: Record<string, unknown>[], session: 
     }
   }
 }
+
+// Freigegebene oder abgelehnte Zeiten sind Grundlage der Lohnabrechnung: ändern
+// oder löschen darf sie nur, wer Zeiten freigeben darf (sonst könnten Teamleiter
+// und Mitarbeiter bereits freigegebene Stunden nachträglich verändern).
+const LOCKED_TIME_ENTRY_STATUSES = ['APPROVED', 'REJECTED'];
+
+async function assertTimeEntriesUnlocked(db: Db, session: SessionPayload, where: unknown, ids?: string[]) {
+  if (hasPermission(session, 'time_entries.approve')) return;
+  const locked = where
+    ? await db`SELECT 1 FROM time_entries WHERE ${where as never} AND status IN ${db(LOCKED_TIME_ENTRY_STATUSES)} LIMIT 1`
+    : ids && ids.length
+      ? await db`SELECT 1 FROM time_entries WHERE company_id = ${session.companyId}
+                   AND id = ANY(${db.array(ids)}::text[]) AND status IN ${db(LOCKED_TIME_ENTRY_STATUSES)} LIMIT 1`
+      : [];
+  if (locked.length) throw new TimeEntryLockedError('Freigegebene Zeiten können nur von der Bürofreigabe geändert werden.');
+}
+
+class TimeEntryLockedError extends Error {}
 
 // Prevent privilege escalation via the `role` column on users writes.
 // Only a SUPER_ADMIN may assign SUPER_ADMIN; any other value must be a known role.
@@ -488,7 +534,9 @@ export async function POST(req: NextRequest) {
     return await withTenant(session.companyId, async db => {
       switch (action) {
         case 'query': {
-          const filters = scopedFilters(table, normalizeFilters(table, body.filters), session);
+          const requested = normalizeFilters(table, body.filters);
+          const filters = scopedFilters(table, requested, session);
+          assertReadableFilters(table, requested, session, filters);
           const conditions = filterConditions(table, filters);
           let query = db`SELECT ${selectFragment(table, body.select, session, filters)} FROM ${db(table)}`;
 
@@ -496,7 +544,7 @@ export async function POST(req: NextRequest) {
             query = db`${query} WHERE ${conditions.reduce((a, b) => db`${a} AND ${b}`)}`;
           }
           if (orderBy) {
-            assertColumn(table, orderBy.column);
+            assertReadableColumn(table, orderBy.column, session, filters);
             const dir = orderBy.ascending === false ? db`DESC` : db`ASC`;
             query = db`${query} ORDER BY ${db(orderBy.column)} ${dir}`;
           }
@@ -539,12 +587,15 @@ export async function POST(req: NextRequest) {
         }
 
         case 'query_range': {
-          const filters = scopedFilters(table, normalizeFilters(table, body.filters), session);
+          const requested = normalizeFilters(table, body.filters);
+          const filters = scopedFilters(table, requested, session);
+          assertReadableFilters(table, requested, session, filters);
           const rangeFilters: Array<{ column: string; gte?: string; lte?: string }> = body.rangeFilters ?? [];
           const conditions = filterConditions(table, filters);
 
+          if (!Array.isArray(rangeFilters)) throw new Error('rangeFilters must be an array');
           for (const range of rangeFilters) {
-            assertColumn(table, range.column);
+            assertReadableColumn(table, range.column, session, filters);
             if (range.gte !== undefined) conditions.push(db`${db(range.column)} >= ${range.gte}`);
             if (range.lte !== undefined) conditions.push(db`${db(range.column)} <= ${range.lte}`);
           }
@@ -554,7 +605,7 @@ export async function POST(req: NextRequest) {
             query = db`${query} WHERE ${conditions.reduce((a, b) => db`${a} AND ${b}`)}`;
           }
           if (orderBy) {
-            assertColumn(table, orderBy.column);
+            assertReadableColumn(table, orderBy.column, session, filters);
             const dir = orderBy.ascending === false ? db`DESC` : db`ASC`;
             query = db`${query} ORDER BY ${db(orderBy.column)} ${dir}`;
           }
@@ -565,8 +616,10 @@ export async function POST(req: NextRequest) {
 
         case 'query_contains': {
           const column = String(body.column ?? '');
-          assertColumn(table, column);
-          const filters = scopedFilters(table, normalizeFilters(table, body.extraFilters), session);
+          const requested = normalizeFilters(table, body.extraFilters);
+          const filters = scopedFilters(table, requested, session);
+          assertReadableColumn(table, column, session, filters);
+          assertReadableFilters(table, requested, session, filters);
 
           let query = db`SELECT ${selectFragment(table, body.select, session, filters)} FROM ${db(table)} WHERE ${db(column)} @> ${db.array([body.value])}`;
           const conditions = filterConditions(table, filters);
@@ -574,7 +627,7 @@ export async function POST(req: NextRequest) {
             query = db`${query} AND ${conditions.reduce((a, b) => db`${a} AND ${b}`)}`;
           }
           if (orderBy) {
-            assertColumn(table, orderBy.column);
+            assertReadableColumn(table, orderBy.column, session, filters);
             const dir = orderBy.ascending === false ? db`DESC` : db`ASC`;
             query = db`${query} ORDER BY ${db(orderBy.column)} ${dir}`;
           }
@@ -612,6 +665,7 @@ export async function POST(req: NextRequest) {
           if (table === 'time_entries') {
             assertTimeEntryStatusAllowed(rows, session);
             await assertMayRecordTime(db, session, rows.map(row => row.job_assignment_id as string | null));
+            await assertTimeEntriesUnlocked(db, session, null, rows.map(row => String(row.id ?? '')).filter(Boolean));
             rows.forEach(row => normalizeTimeEntryRow(row));
           }
           if (table === 'users') {
@@ -670,6 +724,7 @@ export async function POST(req: NextRequest) {
                WHERE ${filterConditions(table, filters).reduce((a, b) => db`${a} AND ${b}`)}
             `;
             await assertMayRecordTime(db, session, target.map(r => r.job_assignment_id as string | null));
+            await assertTimeEntriesUnlocked(db, session, filterConditions(table, filters).reduce((a, b) => db`${a} AND ${b}`));
             const id = filters.id;
             let existing: { clock_in_datetime?: string | null; clock_out_datetime?: string | null } | undefined;
             if (typeof id === 'string') {
@@ -714,6 +769,7 @@ export async function POST(req: NextRequest) {
             ? await snapshotAssignments(db, session.companyId,
                 (await db`SELECT id FROM job_assignments WHERE ${whereClause}`).map(r => r.id as string))
             : null;
+          if (table === 'time_entries') await assertTimeEntriesUnlocked(db, session, whereClause);
           if (table === 'users') {
             const targets = (await db`SELECT id::text AS id FROM users WHERE ${whereClause}`).map(r => r.id as string);
             if (targets.includes(session.userId)) throw new EmploymentError('Das eigene Konto kann nicht gelöscht werden.');
