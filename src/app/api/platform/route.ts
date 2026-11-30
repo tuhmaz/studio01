@@ -7,6 +7,9 @@
  *       { action: 'set_exempt', companyId, exempt }
  *       { action: 'activate', companyId }         Registrierung ohne E-Mail-Bestätigung freischalten
  *       { action: 'resend_invite', companyId }
+ *       { action: 'deletion_hold', companyId, hold }  Löschung nach Vertragsende aussetzen
+ *       { action: 'purge', companyId, confirm }      Firmendaten jetzt löschen (confirm = companyId)
+ *  GET  /api/platform/export?companyId=…          Datenexport einer Firma (ZIP)
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequestSession, getRequestIp, getUserAgent } from '@/lib/request-context';
@@ -14,6 +17,7 @@ import { writeAuditLog } from '@/lib/audit';
 import {
   PlatformError, activateSignup, createCompany, extendTrial, isPlatformAdmin, listCompanies, resendInvite, setExempt,
 } from '@/lib/platform';
+import { LifecycleError, purgeCompanyData, setDeletionHold } from '@/lib/data-lifecycle';
 
 async function platformSession(req: NextRequest) {
   const session = await getRequestSession(req);
@@ -50,6 +54,18 @@ export async function POST(req: NextRequest) {
       case 'set_exempt': result = await setExempt(body.companyId, body.exempt); target = body.companyId; break;
       case 'activate': result = await activateSignup(body.companyId); target = body.companyId; break;
       case 'resend_invite': result = await resendInvite(body.companyId, session, origin); target = body.companyId; break;
+      case 'deletion_hold':
+        await setDeletionHold(String(body.companyId), body.hold === true);
+        result = { hold: body.hold === true }; target = body.companyId;
+        break;
+      case 'purge': {
+        if (typeof body.companyId !== 'string' || body.confirm !== body.companyId) {
+          return NextResponse.json({ error: 'Zur Bestätigung bitte die Firmen-ID eingeben.' }, { status: 400 });
+        }
+        // Das Protokoll schreibt purgeCompanyData selbst (die alten Einträge sind danach gelöscht).
+        const r = await purgeCompanyData(body.companyId, { force: true, actor: { userId: session.userId, email: session.email } });
+        return NextResponse.json({ data: r });
+      }
       default: return NextResponse.json({ error: `Unbekannte Aktion: ${body.action}` }, { status: 400 });
     }
     // Protokoll in der betroffenen Firma (ohne Einladungslink)
@@ -62,7 +78,9 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ data: result });
   } catch (error) {
-    if (error instanceof PlatformError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof PlatformError || error instanceof LifecycleError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if ((error as { code?: string }).code === '23505') {
       return NextResponse.json({ error: 'Diese E-Mail-Adresse hat bereits ein Konto.' }, { status: 409 });
     }

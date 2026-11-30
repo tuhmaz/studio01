@@ -11,7 +11,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import sql, { type Db } from '@/lib/db';
+import { systemSql, type Db } from '@/lib/db';
 import type { SessionPayload } from '@/lib/auth-server';
 import { issueToken } from '@/lib/auth-tokens';
 import { trialDays } from '@/lib/billing/pricing';
@@ -20,6 +20,7 @@ import { seedSampleData } from '@/lib/sample-data';
 import { companyIdFromName, EMAIL_RE } from '@/lib/signup';
 import { appUrl, mailEnabled } from '@/lib/mail';
 import { sendInvite } from '@/lib/account-mail';
+import { retentionStatus, type RetentionStatus } from '@/lib/data-lifecycle';
 
 export class PlatformError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -48,10 +49,11 @@ export interface PlatformCompany {
   users: number;
   lastLogin: string | null;
   entitlement: Pick<Entitlement, 'state' | 'readOnly' | 'seatsUsed' | 'seatLimit' | 'periodEnd' | 'interval' | 'cancelAtPeriodEnd'>;
+  retention: RetentionStatus;
 }
 
 export async function listCompanies(opts: { includeDemos?: boolean } = {}): Promise<PlatformCompany[]> {
-  const rows = await sql`
+  const rows = await systemSql`
     SELECT c.id, c.name, c.created_at, c.created_via, c.is_demo, c.signup_pending, c.billing_exempt, c.trial_ends_at,
            (SELECT count(*)::int FROM users u WHERE u.company_id = c.id AND u.role <> 'CLIENT') AS users,
            (SELECT max(u.last_login) FROM users u WHERE u.company_id = c.id) AS last_login,
@@ -63,13 +65,14 @@ export async function listCompanies(opts: { includeDemos?: boolean } = {}): Prom
                FROM users u WHERE u.company_id = c.id AND u.role IN ('ADMIN', 'SUPER_ADMIN')
            ), '[]'::json) AS admins
       FROM companies c
-     ${opts.includeDemos ? sql`` : sql`WHERE NOT c.is_demo`}
+     ${opts.includeDemos ? systemSql`` : systemSql`WHERE NOT c.is_demo`}
      ORDER BY c.created_at DESC
      LIMIT 500
   `;
   const out: PlatformCompany[] = [];
   for (const r of rows) {
-    const e = await getEntitlement(r.id as string);
+    const e = await getEntitlement(r.id as string, systemSql);
+    const retention = await retentionStatus(r.id as string, systemSql);
     out.push({
       id: r.id, name: r.name,
       createdAt: new Date(r.created_at).toISOString(),
@@ -80,6 +83,7 @@ export async function listCompanies(opts: { includeDemos?: boolean } = {}): Prom
         state: e.state, readOnly: e.readOnly, seatsUsed: e.seatsUsed, seatLimit: e.seatLimit,
         periodEnd: e.periodEnd, interval: e.interval, cancelAtPeriodEnd: e.cancelAtPeriodEnd,
       },
+      retention,
     });
   }
   return out;
@@ -123,13 +127,13 @@ export async function createCompany(input: CreateCompanyInput, actor: SessionPay
   const days = Math.round(Number(input.trialDays ?? trialDays()));
   if (plan === 'trial' && !(days >= 1 && days <= 365)) throw new PlatformError('Testphase: 1–365 Tage.');
 
-  const [taken] = await sql`SELECT 1 FROM users WHERE lower(email) = ${adminEmail} LIMIT 1`;
+  const [taken] = await systemSql`SELECT 1 FROM users WHERE lower(email) = ${adminEmail} LIMIT 1`;
   if (taken) throw new PlatformError('Diese E-Mail-Adresse hat bereits ein Konto (ggf. in einer anderen Firma).', 409);
 
   const companyId = companyIdFromName(companyName);
   // Unbrauchbares Passwort: Der Admin legt es über den Einladungslink selbst fest.
   const passwordHash = await bcrypt.hash(randomBytes(32).toString('base64url'), 12);
-  const admin = await sql.begin(async tx => {
+  const admin = await systemSql.begin(async tx => {
     await tx`SELECT set_config('app.company_id', ${companyId}, true)`;
     await tx`
       INSERT INTO companies (id, name, email, billing_email, billing_exempt, trial_ends_at, created_via)
@@ -157,9 +161,9 @@ export async function createCompany(input: CreateCompanyInput, actor: SessionPay
 export async function extendTrial(companyId: unknown, days: unknown) {
   const d = Math.round(Number(days));
   if (!(d >= 1 && d <= 365)) throw new PlatformError('1–365 Tage');
-  const c = await requireCompany(sql, companyId);
+  const c = await requireCompany(systemSql, companyId);
   // Ab heute oder ab bisherigem Ende – je nachdem, was später liegt.
-  const [row] = await sql`
+  const [row] = await systemSql`
     UPDATE companies
        SET trial_ends_at = GREATEST(NOW(), COALESCE(trial_ends_at, created_at + make_interval(days => ${trialDays()})))
                            + make_interval(days => ${d}),
@@ -171,15 +175,15 @@ export async function extendTrial(companyId: unknown, days: unknown) {
 }
 
 export async function setExempt(companyId: unknown, exempt: unknown) {
-  const c = await requireCompany(sql, companyId);
-  await sql`UPDATE companies SET billing_exempt = ${exempt === true}, signup_pending = FALSE WHERE id = ${c.id}`;
+  const c = await requireCompany(systemSql, companyId);
+  await systemSql`UPDATE companies SET billing_exempt = ${exempt === true}, signup_pending = FALSE WHERE id = ${c.id}`;
   return { exempt: exempt === true };
 }
 
 /** Registrierung ohne E-Mail-Bestätigung freischalten (z. B. nach Telefonat). */
 export async function activateSignup(companyId: unknown) {
-  const c = await requireCompany(sql, companyId);
-  const [row] = await sql`
+  const c = await requireCompany(systemSql, companyId);
+  const [row] = await systemSql`
     UPDATE companies SET signup_pending = FALSE, trial_ends_at = NOW() + make_interval(days => ${trialDays()})
      WHERE id = ${c.id} AND signup_pending
     RETURNING id
@@ -190,8 +194,8 @@ export async function activateSignup(companyId: unknown) {
 
 /** Einladung erneut senden – an den ersten Administrator, der sich noch nie angemeldet hat. */
 export async function resendInvite(companyId: unknown, actor: SessionPayload, origin: string) {
-  const c = await requireCompany(sql, companyId);
-  const [admin] = await sql`
+  const c = await requireCompany(systemSql, companyId);
+  const [admin] = await systemSql`
     SELECT id::text AS id FROM users
      WHERE company_id = ${c.id} AND role IN ('ADMIN', 'SUPER_ADMIN') AND last_login IS NULL
      ORDER BY created_at LIMIT 1

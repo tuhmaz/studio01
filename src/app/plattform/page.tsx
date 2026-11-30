@@ -3,12 +3,13 @@
 /**
  * Plattform – Übersicht aller Kundenfirmen für den Betreiber:
  * Firma mit Admin-Einladung anlegen, Testphase verlängern, befreien,
- * Registrierung freischalten, Einladung erneut senden.
+ * Registrierung freischalten, Einladung erneut senden; nach Vertragsende
+ * Daten exportieren, Löschung aussetzen oder sofort ausführen.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, Building2, CalendarPlus, Check, Copy, Loader2, MailCheck, MailWarning, MoreHorizontal, Plus,
-  Search, Send, ShieldCheck, ShieldOff, UserCheck,
+  AlertTriangle, Building2, CalendarPlus, Check, Copy, Download, Loader2, MailCheck, MailWarning, MoreHorizontal, Pause,
+  Play, Plus, Search, Send, ShieldCheck, ShieldOff, Trash2, UserCheck,
 } from 'lucide-react';
 import { Shell } from '@/components/layout/Shell';
 import { Badge } from '@/components/ui/badge';
@@ -43,6 +44,7 @@ interface Company {
     readOnly: boolean; seatsUsed: number; seatLimit: number | null; periodEnd: string | null;
     interval: 'month' | 'year' | null; cancelAtPeriodEnd: boolean;
   };
+  retention: { endedAt: string | null; deleteAfter: string | null; hold: boolean; deletedAt: string | null };
 }
 
 const STATE: Record<Company['entitlement']['state'], { label: string; cls: string }> = {
@@ -319,6 +321,13 @@ export default function PlatformPage() {
                             {e.state === 'expired' && (c.trialEndsAt ? `Test endete ${fmtDate(c.trialEndsAt)}` : '')}
                             {e.cancelAtPeriodEnd && ' · gekündigt'}
                           </div>
+                          {c.retention.deletedAt ? (
+                            <div className="text-xs font-bold text-red-700 mt-1">Daten gelöscht am {fmtDate(c.retention.deletedAt)}</div>
+                          ) : c.retention.deleteAfter && (
+                            <div className={`text-xs font-bold mt-1 ${c.retention.hold ? 'text-slate-600' : 'text-red-700'}`}>
+                              {c.retention.hold ? 'Löschung ausgesetzt' : `Löschung am ${fmtDate(c.retention.deleteAfter)}`}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {e.seatsUsed}{e.seatLimit != null && e.state !== 'exempt' ? ` / ${e.seatLimit}` : ''}
@@ -359,6 +368,37 @@ export default function PlatformPage() {
                                     <Send className="w-4 h-4 mr-2" />Einladung erneut senden
                                   </DropdownMenuItem>
                                 )}
+                                {!c.retention.deletedAt && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem asChild>
+                                      <a href={`/api/platform/export?companyId=${encodeURIComponent(c.id)}`} download>
+                                        <Download className="w-4 h-4 mr-2" />Datenexport (ZIP)
+                                      </a>
+                                    </DropdownMenuItem>
+                                    {c.retention.deleteAfter && (c.retention.hold ? (
+                                      <DropdownMenuItem onClick={() => act(c, { action: 'deletion_hold', hold: false }, 'Löschung wird fortgesetzt')}>
+                                        <Play className="w-4 h-4 mr-2" />Löschung fortsetzen
+                                      </DropdownMenuItem>
+                                    ) : (
+                                      <DropdownMenuItem onClick={() => act(c, { action: 'deletion_hold', hold: true }, 'Löschung ausgesetzt')}>
+                                        <Pause className="w-4 h-4 mr-2" />Löschung aussetzen
+                                      </DropdownMenuItem>
+                                    ))}
+                                    <DropdownMenuItem
+                                      className="text-red-700 focus:text-red-700"
+                                      onClick={() => {
+                                        const typed = window.prompt(
+                                          `Alle Daten von ${c.name} endgültig löschen?\n\nMitarbeiter, Objekte, Zeiten, Abrechnungen, Fotos – nicht wiederherstellbar. ` +
+                                          `Rechnungen und Zahlungen bleiben erhalten.\n\nZur Bestätigung die Firmen-ID eingeben: ${c.id}`,
+                                        );
+                                        if (typed != null) act(c, { action: 'purge', confirm: typed.trim() }, 'Firmendaten gelöscht');
+                                      }}
+                                    >
+                                      <Trash2 className="w-4 h-4 mr-2" />Firmendaten löschen …
+                                    </DropdownMenuItem>
+                                  </>
+                                )}
                               </DropdownMenuContent>
                             </DropdownMenu>
                           )}
@@ -374,7 +414,8 @@ export default function PlatformPage() {
 
         <p className="text-xs text-muted-foreground flex gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          Unbestätigte Registrierungen werden nach 7 Tagen automatisch gelöscht. Alle Aktionen werden im Protokoll der jeweiligen Firma vermerkt.
+          Unbestätigte Registrierungen werden nach 7 Tagen automatisch gelöscht, Firmendaten nach Vertragsende nach Ablauf der Aufbewahrungsfrist
+          (Hinweis-Mails 30 und 7 Tage vorher). Alle Aktionen werden im Protokoll der jeweiligen Firma vermerkt.
         </p>
       </div>
 

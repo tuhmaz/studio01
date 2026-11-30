@@ -5,7 +5,7 @@
  * Antwort: { role, next } — Ziel im Browser (/portal für Hausverwaltungen).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import sql from '@/lib/db';
+import { tenantSql } from '@/lib/db';
 import { createSession } from '@/lib/auth-server';
 import { TokenError, setPasswordWithToken } from '@/lib/auth-tokens';
 import { takeRateLimit } from '@/lib/rate-limit';
@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   try {
     const user = await setPasswordWithToken(body?.token, body?.password);
-    const [row] = await sql`SELECT client_id FROM users WHERE id = ${user.userId}`;
+    const [row] = await tenantSql(user.companyId)`SELECT client_id FROM users WHERE id = ${user.userId}`;
     // Dieses Gerät gleich anmelden. Klappt das nicht, ist das Passwort trotzdem gesetzt.
     const signedIn = await createSession({
       userId: user.userId, companyId: user.companyId, role: user.role, name: user.name, email: user.email,

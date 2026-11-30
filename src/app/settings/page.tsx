@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MailSettingsCard } from '@/components/settings/MailSettingsCard';
 import { PayrollSettingsCard } from '@/components/settings/PayrollSettingsCard';
 import { SampleDataCard } from '@/components/settings/SampleDataCard';
+import { DataExportCard } from '@/components/settings/DataExportCard';
 import { Shell } from '@/components/layout/Shell';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -507,6 +508,8 @@ export default function SettingsPage() {
         {canManageSettings && !loading && <PayrollSettingsCard companyId={companyId} />}
 
         {canManageSettings && !loading && <MailSettingsCard />}
+
+        {canManageSettings && !loading && !userProfile?.demo && <DataExportCard />}
 
         {/* Bottom save */}
         {!loading && (

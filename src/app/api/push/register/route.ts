@@ -7,7 +7,7 @@
  * DELETE /api/push/register { token } — beim Abmelden.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import sql, { withTenant } from '@/lib/db';
+import { systemSql, withTenant } from '@/lib/db';
 import { getRequestSession } from '@/lib/request-context';
 import { notifyLang } from '@/lib/notification-texts';
 
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   const lang = notifyLang(body?.lang);
 
   // Gerät wechselt den Benutzer (ggf. die Firma): alte Zuordnung plattformweit lösen.
-  await sql`DELETE FROM push_tokens WHERE token = ${token} AND (user_id <> ${session.userId} OR company_id <> ${session.companyId})`;
+  await systemSql`DELETE FROM push_tokens WHERE token = ${token} AND (user_id <> ${session.userId} OR company_id <> ${session.companyId})`;
   await withTenant(session.companyId, db => db`
     INSERT INTO push_tokens (token, company_id, user_id, platform, lang)
     VALUES (${token}, ${session.companyId}, ${session.userId}, ${platform}, ${lang})

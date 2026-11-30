@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fmtDate } from '@/lib/employment';
 import bcrypt from 'bcryptjs';
-import sql from '@/lib/db';
+import { systemSql } from '@/lib/db';
 import { createSession } from '@/lib/auth-server';
 import { getRequestIp, getUserAgent } from '@/lib/request-context';
 import { writeAuditLog } from '@/lib/audit';
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Zu viele Anmeldeversuche. Bitte später erneut versuchen.' }, { status: 429 });
     }
 
-    const [user] = await sql`
+    const [user] = await systemSql`
       SELECT id, company_id, name, email, password_hash, role, can_login_with_password,
              contract_end, (contract_end IS NOT NULL AND contract_end < (NOW() AT TIME ZONE 'Europe/Berlin')::date) AS exited
       FROM public.users
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await sql`UPDATE public.users SET last_login = NOW() WHERE id = ${user.id}`;
+    await systemSql`UPDATE public.users SET last_login = NOW() WHERE id = ${user.id}`;
 
     await createSession({
       userId:    user.id,
