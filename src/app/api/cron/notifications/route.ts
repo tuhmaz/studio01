@@ -7,6 +7,7 @@
  *  2. Push nachholen, der direkt nach dem Speichern nicht verschickt werden konnte.
  *  3. Abgelaufene Live-Demos löschen.
  *  4. Nach Vertragsende: Hinweis-Mails und Löschung der Firmendaten (höchstens alle 6 h).
+ *  5. Neue Fassungen des Lohnsteuer-PAP beim BMF abrufen (höchstens alle 12 h).
  * Disabled (503) unless CRON_SECRET is set.
  */
 import { Buffer } from 'node:buffer';
@@ -16,6 +17,7 @@ import { remindOpenShifts } from '@/lib/shift-reminders';
 import { deliverPendingPush } from '@/lib/notifications';
 import { cleanupDemos, cleanupUnverifiedSignups } from '@/lib/demo';
 import { runRetentionThrottled } from '@/lib/data-lifecycle';
+import { autoUpdatePapsThrottled } from '@/lib/payroll/years';
 
 function authorized(req: NextRequest, secret: string) {
   const given = Buffer.from(req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
@@ -35,5 +37,6 @@ export async function GET(req: NextRequest) {
   const demosRemoved = await cleanupDemos();
   const unverifiedRemoved = await cleanupUnverifiedSignups();
   const retention = await runRetentionThrottled();
-  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved, retention });
+  const pap = await autoUpdatePapsThrottled().catch(error => ({ error: (error as Error).message }));
+  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved, retention, pap });
 }

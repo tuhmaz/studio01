@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { calculatePayslip, employmentInMonth, type EmployeeMaster } from './engine';
 import { PayrollYearUnsupportedError } from './params';
+import { bundledPap } from './pap/programs';
 import { isValidIban, isValidSteuerId, isValidSvNr, normalizeIban } from './validate';
 
 const base: EmployeeMaster = {
@@ -170,6 +171,59 @@ describe('Lohnsteuer & Bezüge', () => {
   it('employmentInMonth zählt Kalendertage', () => {
     expect(employmentInMonth(2026, 2, null, null)).toMatchObject({ steuerTage: 28, svTage: 30, fullMonth: true });
     expect(employmentInMonth(2026, 2, null, '2026-02-10')).toMatchObject({ steuerTage: 10, svTage: 10 });
+  });
+});
+
+describe('2027 (vorläufige Werte, PAP noch nicht veröffentlicht)', () => {
+  // Bis der PAP 2027 vorliegt, prüft die SV-Seite mit dem PAP 2026 als Platzhalter.
+  const pap2026AsStandIn = bundledPap(2026)!;
+  const calc27 = (e: Partial<EmployeeMaster>, opts: { worked?: number; confirmed?: boolean } = {}) =>
+    calculatePayslip({
+      year: 2027, month: 1, employee: { ...base, ...e }, company,
+      workedMinutes: opts.worked ?? 0, zeitkontoBefore: 0,
+    }, { pap: pap2026AsStandIn, provisionalConfirmed: opts.confirmed })!;
+
+  it('ohne PAP 2027 keine Berechnung – mit verständlicher Meldung', () => {
+    expect(() => calculatePayslip({
+      year: 2027, month: 1, employee: base, company, workedMinutes: 0, zeitkontoBefore: 0,
+    })).toThrow(/Programmablaufplan/);
+  });
+
+  it('markiert vorläufige Werte, bis sie bestätigt sind', () => {
+    expect(calc27({}).warnings.map(w => w.code)).toContain('provisional_values');
+    expect(calc27({}, { confirmed: true }).warnings.map(w => w.code)).not.toContain('provisional_values');
+  });
+
+  it('Kinderlosenzuschlag 0,9 %, BBG KV 6.375 €', () => {
+    expect(calc27({}).abzuege.pv).toBe(81);                          // 3000 × (1,8 + 0,9) %
+    const hoch = calc27({ monthlySalary: 7000 });
+    expect(hoch.svBrutto.kvPv).toBe(6375);
+    expect(hoch.abzuege.kv).toBe(557.81);                            // 6375 × 8,75 %
+  });
+
+  it('Minijob: KV-Pauschale 17,5 %, Pauschsteuer 5 %, Grenze 633 €', () => {
+    const r = calc27({ contractType: 'MINIJOB', payType: 'HOURLY', hourlyRate: 15 }, { worked: 40 * 60 });
+    expect(r.category).toBe('MINIJOB');
+    expect(r.gesamtbrutto).toBe(600);
+    expect(r.arbeitgeber).toMatchObject({ kv: 105, rv: 90, pauschsteuer: 30 });
+    expect(r.abzuege.rv).toBe(21.6);                                  // 3,6 %
+  });
+
+  it('Mindestlohn 14,60 €', () => {
+    expect(calc27({ contractType: 'MINIJOB', payType: 'HOURLY', hourlyRate: 14 }, { worked: 600 }).warnings.map(w => w.code))
+      .toContain('below_min_wage');
+  });
+
+  it('Übergangsbereich mit Faktor F 0,7683', () => {
+    const r = calc27({ contractType: 'MIDIJOB', monthlySalary: 1000 });
+    expect(r.category).toBe('UEBERGANG');
+    // F × 633 + (2000/1367 − 633/1367 × F) × (1000 − 633)
+    expect(r.uebergang!.beGesamt).toBeCloseTo(892.71, 1);
+    expect(r.uebergang!.beArbeitnehmer).toBeCloseTo(536.94, 1);
+  });
+
+  it('PAP-Nachweis im Ergebnis', () => {
+    expect(calc({}).pap).toMatchObject({ name: 'Lohnsteuer2026', source: 'bundled' });
   });
 });
 

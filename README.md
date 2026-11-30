@@ -193,6 +193,32 @@ Setup:
   `EXPO_ACCESS_TOKEN` if "enhanced push security" is on; `PUSH_DISABLED=1`
   turns sending off (bell still works).
 
+## Lohnabrechnung: amtliche Rechenwerte je Jahr
+
+* **Lohnsteuer** rechnet der amtliche Programmablaufplan (PAP) des BMF, so wie
+  er als XML-Pseudocode erscheint. `src/lib/payroll/pap/interpreter.ts` führt
+  die Datei aus, ohne Code auszuführen: jeder Ausdruck wird geparst und gegen
+  eine feste Liste erlaubter BigDecimal-Operationen geprüft. Geprüft wird
+  centgenau gegen 207 Antworten der BMF-Schnittstelle (2026) und 6.000
+  Zufallsfälle gegen eine unabhängige Umsetzung (2025/2026).
+* **Mitgeliefert:** `src/lib/payroll/pap/xml/Lohnsteuer<Jahr>.xml`, gebündelt
+  mit `npm run pap:bundle`.
+* **Neue Fassung ohne Deployment:** Der Cron `/api/cron/notifications` sucht
+  zweimal täglich beim BMF nach dem PAP des laufenden Jahres und ab Oktober des
+  Folgejahres. Eine neue Fassung wird übersetzt, mit Plausibilitätsfällen
+  gerechnet und gegen den BMF-Steuerrechner gegengeprüft. Stimmt sie, gilt sie
+  sofort; sonst wartet sie auf Freigabe. Die Betreiber (`PLATFORM_ADMIN_EMAILS`)
+  bekommen eine Mail. Auf der Seite „Plattform“ lässt sich eine Datei auch
+  hochladen oder sofort abrufen. Abschalten: `PAP_AUTO_FETCH=false`.
+* **Sozialversicherung, Mindestlohn, Minijob:** `src/lib/payroll/params.ts`.
+  Werte, die beim Eintragen noch nicht verkündet waren, stehen in
+  `provisional`. Mit ihnen lassen sich Entwürfe rechnen; abschließen lässt sich
+  erst, wenn der Betreiber sie auf der Plattform-Seite bestätigt hat. Die
+  Bestätigung gilt nur für genau diese Werte.
+* **Nachweis:** Jede Abrechnung speichert, welche PAP-Fassung (Stand, SHA-256)
+  gerechnet hat. Ein Entwurf, der mit einer inzwischen ersetzten Fassung
+  gerechnet wurde, muss vor dem Abschluss neu berechnet werden.
+
 ## Leistungsnachweis
 
 Each site's services (Objekte → *Leistungen & Monate*, with the standard

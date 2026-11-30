@@ -175,3 +175,21 @@ export function retentionMail(p: { to: string; companyName: string; deleteOn: st
     footer: ['Rechnungen, die wir Ihnen gestellt haben, bewahren wir nach den gesetzlichen Fristen weiter auf.'],
   });
 }
+
+/** An den Plattformbetreiber: neuer Lohnsteuer-PAP beim BMF gefunden. */
+export function papUpdateMail(p: { to: string; year: number; stand: string | null; active: boolean; detail: string; url: string }): Mail {
+  return render({
+    to: p.to,
+    subject: `Lohnsteuer-PAP ${p.year}${p.stand ? ` (Stand ${p.stand})` : ''}: ${p.active ? 'übernommen' : 'bitte prüfen'} – Hausmeister Pro`,
+    greeting: 'Hallo,',
+    paragraphs: [
+      `beim BMF ist eine neue Fassung des Programmablaufplans zur Lohnsteuer ${p.year} erschienen und wurde automatisch abgerufen.`,
+      p.active
+        ? 'Die Gegenprobe mit dem BMF-Steuerrechner war erfolgreich; die Fassung gilt ab sofort für alle Abrechnungen dieses Jahres.'
+        : 'Die Fassung ist gespeichert, aber noch nicht aktiv, weil die Gegenprobe mit dem BMF-Steuerrechner nicht bestanden oder nicht möglich war. Bitte auf der Plattform-Seite prüfen und freigeben.',
+      p.detail,
+    ],
+    button: { label: 'Zur Plattform-Seite', url: p.url },
+    footer: ['Diese Nachricht geht an die Adressen in PLATFORM_ADMIN_EMAILS.'],
+  });
+}
