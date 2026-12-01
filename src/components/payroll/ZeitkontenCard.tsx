@@ -1,0 +1,388 @@
+'use client';
+
+/**
+ * Arbeitszeitkonten im Abrechnungsmonat: Stand vorher, gearbeitet, ausgezahlt,
+ * Stand nachher – je Mitarbeiter mit Arbeitszeitkonto.
+ *
+ *  - „Auszahlung festlegen“: Stunden, die in diesem Monat bezahlt werden;
+ *    der Rest bleibt auf dem Konto (Minijob nie über die Grenze, nie unter
+ *    den vereinbarten Stunden).
+ *  - „Verlauf“: alle abgeschlossenen Monate, Korrekturen, Herkunft des
+ *    Guthabens und Ausgleichsfristen (12 Monate, § 2 Abs. 2 MiLoG).
+ *  - „Korrektur buchen“: ± Stunden mit Grund, unveränderlich protokolliert.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, Clock, History, Loader2, Lock, PencilLine, Plus, RotateCcw } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Textarea } from '@/components/ui/textarea';
+import { useToast } from '@/hooks/use-toast';
+import { MONTHS, api, fmtHours } from '@/components/payroll/types';
+import { parseHours } from '@/components/team/PayrollFields';
+
+interface Lot { year: number; month: number; minutes: number; dueYear: number; dueMonth: number; label: string; monthsLeft?: number }
+export interface ZeitkontoAccount {
+  id: string;
+  name: string;
+  contractType: string;
+  hourlyRate: number;
+  status: 'FINAL' | 'OPEN';
+  before: number;
+  worked: number;
+  paid: number;
+  after: number;
+  planned: boolean;
+  limit: number | null;
+  minimum: number;
+  plan: { minutes: number; note: string | null; setBy: string | null; setAt: string } | null;
+  threshold50: number | null;
+  warnings: { level: string; code: string; text: string }[];
+  dueSoon: Lot[];
+}
+interface Ledger {
+  start: number;
+  balance: number;
+  months: { year: number; month: number; before: number; worked: number; paid: number; adjustments: number; after: number; planned: boolean }[];
+  adjustments: { id: string; year: number; month: number; minutes: number; reason: string; createdAt: string; createdBy: string | null }[];
+  lots: Lot[];
+}
+
+const h = (m: number) => fmtHours(m).replace(' h', '');
+const mm = (y: number, m: number) => `${MONTHS[m - 1].slice(0, 3)} ${y}`;
+
+export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
+  year: number; month: number; canManage: boolean; onChanged: () => void;
+  /** ändert sich, wenn die Monatsübersicht neu geladen wurde (Berechnen, Abschließen) */
+  refresh?: unknown;
+}) {
+  const { toast } = useToast();
+  const [accounts, setAccounts] = useState<ZeitkontoAccount[] | null>(null);
+  const [plan, setPlan] = useState<ZeitkontoAccount | null>(null);
+  const [ledgerFor, setLedgerFor] = useState<ZeitkontoAccount | null>(null);
+  const [adjustFor, setAdjustFor] = useState<ZeitkontoAccount | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await api<{ accounts: ZeitkontoAccount[] }>({ action: 'zeitkonten', year, month });
+      setAccounts(d.accounts);
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Arbeitszeitkonten', description: e.message });
+    }
+  }, [year, month, toast]);
+  useEffect(() => { setAccounts(null); }, [year, month]);
+  useEffect(() => { load(); }, [load, refresh]);
+
+  // Übersicht neu laden; die Konten folgen über `refresh`.
+  const changed = async () => { onChanged(); };
+
+  if (!accounts) return null;
+  if (!accounts.length) return null;
+
+  return (
+    <Card className="rounded-3xl border-none shadow-md">
+      <CardContent className="p-5 space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="font-black text-lg flex items-center gap-2"><Clock className="w-5 h-5 text-primary" />Arbeitszeitkonten · {MONTHS[month - 1]} {year}</p>
+            <p className="text-sm text-muted-foreground">
+              Mehrstunden bleiben auf dem Konto und werden in späteren Monaten bezahlt. Ausgleich spätestens 12 Monate nach Entstehung.
+            </p>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Mitarbeiter</TableHead>
+                <TableHead className="text-right">Stand vorher</TableHead>
+                <TableHead className="text-right">Gearbeitet</TableHead>
+                <TableHead className="text-right">Ausgezahlt</TableHead>
+                <TableHead className="text-right">Stand nachher</TableHead>
+                <TableHead>Hinweise</TableHead>
+                <TableHead className="text-right">Aktionen</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {accounts.map(a => {
+                const high = a.threshold50 != null && a.after > a.threshold50;
+                const errors = a.warnings.filter(w => w.level === 'error');
+                return (
+                  <TableRow key={a.id}>
+                    <TableCell>
+                      <div className="font-bold">{a.name}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {a.contractType === 'MINIJOB' ? 'Minijob' : 'Stundenlohn'}
+                        {a.limit != null && ` · max. ${h(a.limit)} Std.`}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{h(a.before)}</TableCell>
+                    <TableCell className="text-right tabular-nums">+{h(a.worked)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      −{h(a.paid)}
+                      {a.planned && <Badge variant="outline" className="ml-2 text-[10px]">festgelegt</Badge>}
+                    </TableCell>
+                    <TableCell className={`text-right tabular-nums font-black ${high ? 'text-amber-700' : ''}`}>{h(a.after)}</TableCell>
+                    <TableCell className="text-xs space-y-1 max-w-xs">
+                      {errors.map(w => <div key={w.code} className="text-red-700 font-semibold">{w.text}</div>)}
+                      {high && <div className="text-amber-700">Über 50 % der Sollzeit ({h(a.threshold50!)} Std.)</div>}
+                      {a.dueSoon.map(l => (
+                        <div key={`${l.year}-${l.month}-${l.label}`} className={l.monthsLeft! < 0 ? 'text-red-700 font-semibold' : 'text-amber-700'}>
+                          {h(l.minutes)} Std. aus {mm(l.year, l.month)} – {l.monthsLeft! < 0 ? 'Frist überschritten' : `bis ${mm(l.dueYear, l.dueMonth)} ausgleichen`}
+                        </div>
+                      ))}
+                      {a.plan?.note && <div className="text-muted-foreground">„{a.plan.note}“</div>}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      {canManage && (a.status === 'FINAL'
+                        ? <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mr-2"><Lock className="w-3 h-3" />abgeschlossen</span>
+                        : <Button size="sm" variant="outline" className="rounded-xl h-8 gap-1 mr-1" onClick={() => setPlan(a)}>
+                            <PencilLine className="w-3.5 h-3.5" />Auszahlung
+                          </Button>)}
+                      <Button size="sm" variant="ghost" className="rounded-xl h-8 gap-1" onClick={() => setLedgerFor(a)}>
+                        <History className="w-3.5 h-3.5" />Verlauf
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      </CardContent>
+
+      {plan && <PlanDialog a={plan} year={year} month={month} onClose={() => setPlan(null)} onSaved={changed} />}
+      {ledgerFor && (
+        <LedgerDialog a={ledgerFor} canManage={canManage} onClose={() => setLedgerFor(null)}
+          onAdjust={() => { setAdjustFor(ledgerFor); setLedgerFor(null); }} />
+      )}
+      {adjustFor && <AdjustDialog a={adjustFor} year={year} month={month} onClose={() => setAdjustFor(null)} onSaved={changed} />}
+    </Card>
+  );
+}
+
+function PlanDialog({ a, year, month, onClose, onSaved }: {
+  a: ZeitkontoAccount; year: number; month: number; onClose: () => void; onSaved: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const available = a.worked + Math.max(0, a.before);
+  const [value, setValue] = useState(a.plan ? h(a.plan.minutes) : h(a.paid));
+  const [note, setNote] = useState(a.plan?.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const minutes = parseHours(value);
+  const max = a.limit != null ? Math.min(available, a.limit) : available;
+  const problem = minutes == null ? 'Bitte als 40:15 oder 40,25 eingeben.'
+    : minutes > available ? `Mehr als verfügbar (${h(available)} Std.).`
+    : a.limit != null && minutes > a.limit ? `Über der Minijob-Grenze (${h(a.limit)} Std.).`
+    : minutes < a.minimum ? `Unter den vereinbarten Stunden (${h(a.minimum)} Std., § 2 Abs. 2 MiLoG).`
+    : null;
+  const euro = minutes != null ? (minutes / 60) * a.hourlyRate : 0;
+
+  const save = async (paidMinutes: number | null) => {
+    setBusy(true);
+    try {
+      await api({ action: 'set_hours', employeeId: a.id, year, month, paidMinutes, note: note.trim() || null });
+      toast({ title: paidMinutes == null ? 'Automatische Berechnung' : 'Auszahlung festgelegt', description: `${a.name}: Entwurf neu berechnet.` });
+      await onSaved();
+      onClose();
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Nicht möglich', description: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Auszahlung festlegen – {a.name}</DialogTitle>
+          <DialogDescription>Wie viele Stunden werden in {MONTHS[month - 1]} {year} bezahlt? Der Rest bleibt auf dem Arbeitszeitkonto.</DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          <Info label="Guthaben vorher" value={`${h(a.before)} Std.`} />
+          <Info label="Gearbeitet" value={`${h(a.worked)} Std.`} />
+          <Info label="Verfügbar" value={`${h(available)} Std.`} strong />
+          <Info label="Spielraum" value={`${h(a.minimum)} – ${h(max)} Std.`} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="plan-hours">Auszuzahlende Stunden</Label>
+          <Input id="plan-hours" inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} className="h-11 text-lg font-bold" />
+          {problem
+            ? <p className="text-sm text-red-700 flex gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />{problem}</p>
+            : minutes != null && (
+              <p className="text-sm text-muted-foreground">
+                ≈ {euro.toFixed(2).replace('.', ',')} € brutto · danach auf dem Konto: <b className="text-foreground">{h(available - minutes)} Std.</b>
+              </p>
+            )}
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="plan-note">Notiz (optional)</Label>
+          <Textarea id="plan-note" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="z. B. Absprache mit dem Mitarbeiter vom 28.11." />
+        </div>
+        <DialogFooter className="gap-2 sm:justify-between">
+          {a.plan
+            ? <Button variant="ghost" disabled={busy} onClick={() => save(null)} className="gap-1"><RotateCcw className="w-4 h-4" />Automatisch berechnen</Button>
+            : <span />}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>Abbrechen</Button>
+            <Button disabled={busy || !!problem || minutes == null} onClick={() => save(minutes)}>
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Festlegen'}
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LedgerDialog({ a, canManage, onClose, onAdjust }: {
+  a: ZeitkontoAccount; canManage: boolean; onClose: () => void; onAdjust: () => void;
+}) {
+  const { toast } = useToast();
+  const [ledger, setLedger] = useState<Ledger | null>(null);
+  useEffect(() => {
+    api<Ledger>({ action: 'zeitkonto_ledger', employeeId: a.id })
+      .then(setLedger)
+      .catch(e => toast({ variant: 'destructive', title: 'Verlauf', description: e.message }));
+  }, [a.id, toast]);
+
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Arbeitszeitkonto – {a.name}</DialogTitle>
+          <DialogDescription>Abgeschlossene Monate, Korrekturen und Herkunft des Guthabens.</DialogDescription>
+        </DialogHeader>
+        {!ledger ? <Loader2 className="w-6 h-6 animate-spin mx-auto my-8" /> : (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-2xl font-black">{h(ledger.balance)} Std. <span className="text-sm font-normal text-muted-foreground">Guthaben laut abgeschlossenen Abrechnungen</span></p>
+              {canManage && <Button size="sm" variant="outline" className="rounded-xl gap-1" onClick={onAdjust}><Plus className="w-4 h-4" />Korrektur buchen</Button>}
+            </div>
+
+            {ledger.lots.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Guthaben nach Entstehung (wird in dieser Reihenfolge ausgezahlt)</p>
+                {ledger.lots.map(l => (
+                  <div key={`${l.year}-${l.month}-${l.label}`} className="flex justify-between text-sm border-b py-1">
+                    <span>{mm(l.year, l.month)} · {l.label}</span>
+                    <span className="tabular-nums"><b>{h(l.minutes)} Std.</b> · ausgleichen bis {mm(l.dueYear, l.dueMonth)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader><TableRow>
+                  <TableHead>Monat</TableHead><TableHead className="text-right">Vorher</TableHead>
+                  <TableHead className="text-right">Korrektur</TableHead><TableHead className="text-right">Gearbeitet</TableHead>
+                  <TableHead className="text-right">Ausgezahlt</TableHead><TableHead className="text-right">Nachher</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  {ledger.months.map(m => (
+                    <TableRow key={`${m.year}-${m.month}`}>
+                      <TableCell>{MONTHS[m.month - 1]} {m.year}</TableCell>
+                      <TableCell className="text-right tabular-nums">{h(m.before)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{m.adjustments ? (m.adjustments > 0 ? '+' : '') + h(m.adjustments) : '—'}</TableCell>
+                      <TableCell className="text-right tabular-nums">+{h(m.worked)}</TableCell>
+                      <TableCell className="text-right tabular-nums">−{h(m.paid)}{m.planned && ' *'}</TableCell>
+                      <TableCell className="text-right tabular-nums font-bold">{h(m.after)}</TableCell>
+                    </TableRow>
+                  ))}
+                  <TableRow>
+                    <TableCell className="text-muted-foreground">Anfangsbestand</TableCell>
+                    <TableCell colSpan={4} />
+                    <TableCell className="text-right tabular-nums font-bold">{h(ledger.start)}</TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+              <p className="text-xs text-muted-foreground mt-1">* Auszahlung von Hand festgelegt</p>
+            </div>
+
+            {ledger.adjustments.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Korrekturbuchungen</p>
+                {ledger.adjustments.map(x => (
+                  <div key={x.id} className="text-sm border-b py-1 flex justify-between gap-3">
+                    <span>{mm(x.year, x.month)} · {x.reason}<span className="text-muted-foreground"> – {x.createdBy ?? '—'}, {new Date(x.createdAt).toLocaleDateString('de-DE')}</span></span>
+                    <b className="tabular-nums">{x.minutes > 0 ? '+' : ''}{h(x.minutes)}</b>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AdjustDialog({ a, year, month, onClose, onSaved }: {
+  a: ZeitkontoAccount; year: number; month: number; onClose: () => void; onSaved: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const [sign, setSign] = useState<1 | -1>(1);
+  const [value, setValue] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const minutes = parseHours(value);
+  const ok = minutes != null && minutes > 0 && reason.trim().length >= 3;
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ balanceAfter: number }>({ action: 'zeitkonto_adjust', employeeId: a.id, year, month, minutes: sign * minutes!, reason: reason.trim() });
+      toast({ title: 'Korrektur gebucht', description: `${a.name}: Stand vor ${MONTHS[month - 1]} jetzt ${h(r.balanceAfter)} Std. Bitte den Entwurf neu berechnen.` });
+      await onSaved();
+      onClose();
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Nicht möglich', description: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Korrektur buchen – {a.name}</DialogTitle>
+          <DialogDescription>
+            Wirksam ab {MONTHS[month - 1]} {year}. Korrekturen sind unveränderlich; ein Fehler wird mit einer Gegenbuchung ausgeglichen.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex gap-2">
+          <Button type="button" variant={sign === 1 ? 'default' : 'outline'} className="flex-1" onClick={() => setSign(1)}>+ Gutschrift</Button>
+          <Button type="button" variant={sign === -1 ? 'default' : 'outline'} className="flex-1" onClick={() => setSign(-1)}>− Abzug</Button>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="adj-hours">Stunden</Label>
+          <Input id="adj-hours" inputMode="decimal" placeholder="z. B. 3:30" value={value} onChange={e => setValue(e.target.value)} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="adj-reason">Grund</Label>
+          <Textarea id="adj-reason" rows={2} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} placeholder="z. B. Nachtrag Zeiterfassung 14.11., vergessen auszustempeln" />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Abbrechen</Button>
+          <Button disabled={busy || !ok} onClick={save}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Buchen'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Info({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="rounded-xl bg-muted/40 px-3 py-2">
+      <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold">{label}</div>
+      <div className={`tabular-nums ${strong ? 'font-black text-base' : 'font-semibold'}`}>{value}</div>
+    </div>
+  );
+}

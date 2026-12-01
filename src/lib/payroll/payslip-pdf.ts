@@ -217,7 +217,7 @@ export async function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOption
   if (c.hours.usesZeitkonto) {
     doc.setFontSize(7.6).setTextColor(40, 40, 40);
     doc.text(
-      `Arbeitszeitkonto: Vortrag ${hrs(c.hours.zeitkontoBefore)} + gearbeitet ${hrs(c.hours.worked)} – vergütet ${hrs(c.hours.paid)} = neuer Stand ${hrs(c.hours.zeitkontoAfter)}`,
+      `Arbeitszeitkonto: Vortrag ${hrs(c.hours.zeitkontoBefore)} + gearbeitet ${hrs(c.hours.worked)} – vergütet ${hrs(c.hours.paid)}${c.hours.planned ? ' (festgelegt)' : ''} = neuer Stand ${hrs(c.hours.zeitkontoAfter)}`,
       M, y,
     );
     y += 5;

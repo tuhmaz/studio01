@@ -18,7 +18,7 @@ export class PayrollError extends Error {
 }
 
 /** Ohne diese Angaben kann eine Abrechnung nicht abgeschlossen werden. */
-export const BLOCKING_WARNINGS = new Set(['rate_missing', 'salary_missing', 'kk_missing', 'below_min_wage']);
+export const BLOCKING_WARNINGS = new Set(['rate_missing', 'salary_missing', 'kk_missing', 'below_min_wage', 'plan_over_limit', 'plan_below_minimum']);
 
 /** Nicht abgerechnet: Inhaber-/Administrator-Konten und Kundenzugänge. */
 const PAYROLL_ROLES = ['WORKER', 'LEADER', 'MANAGER', 'ACCOUNTANT'];
@@ -115,6 +115,7 @@ export function toEmployeeMaster(u: Record<string, any>): EmployeeMaster & { ema
     iban: u.iban ?? null,
     bic: u.bic ?? null,
     accountHolder: u.account_holder ?? null,
+    zeitkontoEnabled: !!u.zeitkonto_enabled,
   };
 }
 
@@ -185,15 +186,37 @@ export async function loadWorkedMinutes(db: Db, companyId: string, from: string,
   return work;
 }
 
-/** Arbeitszeitkonto vor dem Monat: letzte abgeschlossene Abrechnung davor, sonst Anfangsbestand. */
-async function zeitkontoBefore(db: Db, companyId: string, user: Record<string, any>, year: number, month: number) {
+const ym = (y: number, m: number) => y * 12 + (m - 1);
+
+/**
+ * Arbeitszeitkonto vor dem Monat: Stand der letzten abgeschlossenen
+ * Abrechnung davor (sonst Anfangsbestand) plus Korrekturbuchungen, die danach
+ * und spätestens in diesem Monat wirksam werden.
+ */
+export async function zeitkontoBefore(db: Db, companyId: string, user: Record<string, any>, year: number, month: number) {
   const [last] = await db`
-    SELECT zeitkonto_after FROM payslips
+    SELECT zeitkonto_after, year, month FROM payslips
      WHERE company_id = ${companyId} AND employee_id = ${user.id} AND status = 'FINAL'
        AND (year < ${year} OR (year = ${year} AND month < ${month}))
      ORDER BY year DESC, month DESC LIMIT 1
   `;
-  return last ? Number(last.zeitkonto_after) : Number(user.zeitkonto_start_minutes ?? 0);
+  const base = last ? Number(last.zeitkonto_after) : Number(user.zeitkonto_start_minutes ?? 0);
+  const after = last ? ym(Number(last.year), Number(last.month)) : -Infinity;
+  const adj = await db`
+    SELECT year, month, minutes FROM zeitkonto_adjustments
+     WHERE company_id = ${companyId} AND employee_id = ${user.id}
+       AND (year < ${year} OR (year = ${year} AND month <= ${month}))
+  `;
+  return base + adj.filter(a => ym(Number(a.year), Number(a.month)) > after).reduce((sum, a) => sum + Number(a.minutes), 0);
+}
+
+/** Festgelegte Auszahlungen (Minuten) des Monats je Mitarbeiter. */
+async function loadHourPlans(db: Db, companyId: string, year: number, month: number) {
+  const rows = await db`
+    SELECT employee_id::text AS employee_id, paid_minutes FROM payroll_hour_plans
+     WHERE company_id = ${companyId} AND year = ${year} AND month = ${month}
+  `;
+  return new Map(rows.map(r => [r.employee_id as string, Number(r.paid_minutes)]));
 }
 
 export interface ComputedPayslip {
@@ -207,6 +230,7 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
   const window = workWindow(year, month);
   const users = await loadPayrollEmployees(db, companyId, year, month, employeeIds);
   const minutes = await loadWorkedMinutes(db, companyId, window.from, window.to);
+  const plans = await loadHourPlans(db, companyId, year, month);
   // Amtlicher PAP des Jahres (mitgeliefert oder nachgeladen) und Freigabestand der Werte.
   const pap = await requirePap(year, db);
   const status = await payrollYearStatus(year, db, pap);
@@ -217,6 +241,7 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
       year, month, employee, company: settings,
       workedMinutes: minutes.get(employee.id) ?? 0,
       zeitkontoBefore: await zeitkontoBefore(db, companyId, u, year, month),
+      plannedPaidMinutes: plans.get(employee.id) ?? null,
     }, { pap, provisionalConfirmed: !!status.confirmed });
     if (!calc) continue;
     out.push({ employee, snapshot: { calc, employee, company, workWindow: window } });

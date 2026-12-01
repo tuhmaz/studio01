@@ -10,6 +10,12 @@
  *  preview    { employeeId, year, month }     abgeschlossen › Entwurf › Live-Berechnung
  *  history    { employeeId }                  alle Abrechnungen eines Mitarbeiters
  *  legacy     { employeeId? }                 alte Minijob-Aufteilungen (nur lesen)
+ *
+ *  Arbeitszeitkonto:
+ *  zeitkonten       { year, month }                              alle Konten des Monats
+ *  zeitkonto_ledger { employeeId }                               Verlauf (auch die eigene Person)
+ *  set_hours        { employeeId, year, month, paidMinutes|null, note? }  Auszahlung festlegen / automatisch
+ *  zeitkonto_adjust { employeeId, year, month, minutes, reason }  Korrekturbuchung
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant, type Db } from '@/lib/db';
@@ -19,8 +25,10 @@ import { writeAuditLog } from '@/lib/audit';
 import { assertWritable, BillingError } from '@/lib/billing/entitlement';
 import { PayrollYearUnsupportedError, paramYears } from '@/lib/payroll/params';
 import { payrollYearStatus } from '@/lib/payroll/years';
+import { monthsUntilDue, zeitkontoLedger } from '@/lib/payroll/zeitkonto';
 import {
   PayrollError,
+  zeitkontoBefore,
   calcSummary,
   calculateDrafts,
   computeMonth,
@@ -211,6 +219,130 @@ export async function POST(req: NextRequest) {
              ORDER BY year DESC, month DESC, version DESC
           ` as unknown as PayslipRow[];
           return NextResponse.json({ data: rows.map(r => ({ ...summarize(r), year: r.year, month: r.month })) });
+        }
+
+        case 'zeitkonten': {
+          if (!canView) return err('Keine Berechtigung', 403);
+          const { year, month } = period(body);
+          let previews: Awaited<ReturnType<typeof computeMonth>> = [];
+          try {
+            previews = await computeMonth(db, companyId, year, month);
+          } catch (e) {
+            if (!(e instanceof PayrollYearUnsupportedError)) throw e;
+          }
+          const finals = await db`
+            SELECT employee_id::text AS employee_id, worked_minutes, paid_minutes, zeitkonto_before, zeitkonto_after, data
+              FROM payslips WHERE company_id = ${companyId} AND year = ${year} AND month = ${month} AND status = 'FINAL'
+          `;
+          const finalBy = new Map(finals.map(f => [f.employee_id as string, f]));
+          const plans = await db`
+            SELECT employee_id::text AS employee_id, paid_minutes, note, set_at, u.name AS set_by
+              FROM payroll_hour_plans p LEFT JOIN users u ON u.id = p.set_by
+             WHERE p.company_id = ${companyId} AND p.year = ${year} AND p.month = ${month}
+          `;
+          const planBy = new Map(plans.map(p => [p.employee_id as string, p]));
+          const accounts = [];
+          for (const p of previews) {
+            const h = p.snapshot.calc.hours;
+            const f = finalBy.get(p.employee.id);
+            const fh = f ? (typeof f.data === 'string' ? JSON.parse(f.data) : f.data).calc.hours : null;
+            const usesZeitkonto = fh ? !!fh.usesZeitkonto : h.usesZeitkonto;
+            if (!usesZeitkonto) continue;
+            const ledger = await zeitkontoLedger(db, companyId, p.employee.id);
+            const plan = planBy.get(p.employee.id);
+            const target = Number(p.employee.monthlyTargetHours ?? 0) * 60;
+            accounts.push({
+              id: p.employee.id,
+              name: p.employee.name,
+              contractType: p.employee.contractType,
+              hourlyRate: p.employee.hourlyRate,
+              status: f ? 'FINAL' : 'OPEN',
+              before: f ? Number(f.zeitkonto_before) : h.zeitkontoBefore,
+              worked: f ? Number(f.worked_minutes) : h.worked,
+              paid: f ? Number(f.paid_minutes) : h.paid,
+              after: f ? Number(f.zeitkonto_after) : h.zeitkontoAfter,
+              planned: f ? !!fh?.planned : !!h.planned,
+              limit: (fh ?? h).limit ?? null,
+              minimum: (fh ?? h).minimum ?? 0,
+              plan: plan ? { minutes: Number(plan.paid_minutes), note: plan.note ?? null, setBy: plan.set_by ?? null, setAt: new Date(plan.set_at).toISOString() } : null,
+              threshold50: target > 0 ? Math.round(target * 0.5) : null,
+              warnings: p.snapshot.calc.warnings.filter(w => w.code.startsWith('plan_') || w.code === 'zeitkonto_high' || w.code === 'exit_payout_over_limit'),
+              // Posten, deren 12-Monats-Frist in höchstens 2 Monaten endet oder abgelaufen ist
+              dueSoon: ledger.lots
+                .filter(l => monthsUntilDue(l, year, month) <= 2)
+                .map(l => ({ ...l, monthsLeft: monthsUntilDue(l, year, month) })),
+            });
+          }
+          return NextResponse.json({ data: { year, month, accounts } });
+        }
+
+        case 'zeitkonto_ledger': {
+          await ensureEmployee(db, companyId, body.employeeId);
+          const own = body.employeeId === session.userId;
+          if (!canView && !own) return err('Keine Berechtigung', 403);
+          return NextResponse.json({ data: await zeitkontoLedger(db, companyId, body.employeeId) });
+        }
+
+        case 'set_hours': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          const { year, month } = period(body);
+          await ensureEmployee(db, companyId, body.employeeId);
+          const [final] = await db`
+            SELECT 1 FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+               AND year = ${year} AND month = ${month} AND status = 'FINAL'
+               AND NOT EXISTS (SELECT 1 FROM payslips d WHERE d.company_id = ${companyId} AND d.employee_id::text = ${body.employeeId}
+                                 AND d.year = ${year} AND d.month = ${month} AND d.status = 'DRAFT')
+          `;
+          if (final) return err('Der Monat ist abgeschlossen. Für eine Änderung zuerst eine Korrektur starten.', 409);
+          const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null;
+          if (body.paidMinutes === null) {
+            await db`DELETE FROM payroll_hour_plans WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId} AND year = ${year} AND month = ${month}`;
+          } else {
+            const minutes = Number(body.paidMinutes);
+            if (!Number.isInteger(minutes) || minutes < 0 || minutes > 744 * 60) return err('Ungültige Stundenzahl');
+            await db`
+              INSERT INTO payroll_hour_plans (company_id, employee_id, year, month, paid_minutes, note, set_by)
+              VALUES (${companyId}, ${body.employeeId}, ${year}, ${month}, ${minutes}, ${note}, ${session.userId})
+              ON CONFLICT (company_id, employee_id, year, month)
+              DO UPDATE SET paid_minutes = EXCLUDED.paid_minutes, note = EXCLUDED.note, set_by = EXCLUDED.set_by, set_at = NOW()
+            `;
+          }
+          // Entwurf sofort neu rechnen, damit Netto, Auszahlung und Kontostand stimmen.
+          const saved = await calculateDrafts(db, companyId, session.userId, year, month, [body.employeeId]);
+          await audit('payroll.set_hours', `${body.employeeId}:${year}-${month}`, { paidMinutes: body.paidMinutes, note });
+          return NextResponse.json({ data: saved.map(summarize) });
+        }
+
+        case 'zeitkonto_adjust': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          const { year, month } = period(body);
+          await ensureEmployee(db, companyId, body.employeeId);
+          const minutes = Number(body.minutes);
+          const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+          if (!Number.isInteger(minutes) || minutes === 0 || Math.abs(minutes) > 744 * 60) return err('Ungültige Stundenzahl');
+          if (reason.length < 3 || reason.length > 500) return err('Bitte einen Grund angeben (3–500 Zeichen).');
+          // Nur für noch offene Monate: abgeschlossene Abrechnungen bleiben, wie sie sind.
+          const [lastFinal] = await db`
+            SELECT year, month FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+               AND status = 'FINAL' ORDER BY year DESC, month DESC LIMIT 1
+          `;
+          if (lastFinal && (year < Number(lastFinal.year) || (year === Number(lastFinal.year) && month <= Number(lastFinal.month)))) {
+            return err(`Bis ${String(lastFinal.month).padStart(2, '0')}/${lastFinal.year} ist abgerechnet – die Korrektur bitte für einen späteren Monat buchen.`, 409);
+          }
+          const [user] = await db`SELECT * FROM users WHERE company_id = ${companyId} AND id::text = ${body.employeeId}`;
+          const before = await zeitkontoBefore(db, companyId, user, year, month);
+          if (before + minutes < 0) {
+            return err(`Das Konto stünde danach bei ${((before + minutes) / 60).toFixed(2).replace('.', ',')} Std. – Minusstunden sind nicht vorgesehen.`);
+          }
+          const [row] = await db`
+            INSERT INTO zeitkonto_adjustments (company_id, employee_id, year, month, minutes, reason, created_by)
+            VALUES (${companyId}, ${body.employeeId}, ${year}, ${month}, ${minutes}, ${reason}, ${session.userId})
+            RETURNING id
+          `;
+          await audit('payroll.zeitkonto_adjust', row.id as string, { employeeId: body.employeeId, year, month, minutes, reason });
+          return NextResponse.json({ data: { id: row.id, balanceBefore: before, balanceAfter: before + minutes } });
         }
 
         case 'legacy': {

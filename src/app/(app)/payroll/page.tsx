@@ -24,6 +24,7 @@ import { PdfPreviewDialog } from '@/components/reports/PdfPreviewDialog';
 import { buildPayslipPdf, type PayslipPdf } from '@/lib/payroll/payslip-pdf';
 import { PayslipDetailDialog } from '@/components/payroll/PayslipDetailDialog';
 import { ContributionSummary } from '@/components/payroll/ContributionSummary';
+import { ZeitkontenCard } from '@/components/payroll/ZeitkontenCard';
 import {
   CONTRACT_LABEL, MONTHS, api, current, dmy, eur, fmtHours,
   type Overview, type OverviewEmployee, type PayslipDetail,
@@ -116,7 +117,7 @@ export default function PayrollPage() {
       gross += figures.gross; payout += figures.payout; cost += figures.gross + figures.employerTotal + figures.pkvZuschuss;
       if (state === 'FINAL') finals++;
       if (state === 'DRAFT') drafts++;
-      if (figures.warnings.some(w => ['rate_missing', 'salary_missing', 'kk_missing', 'below_min_wage'].includes(w.code))) blocked++;
+      if (figures.warnings.some(w => ['rate_missing', 'salary_missing', 'kk_missing', 'below_min_wage', 'plan_over_limit', 'plan_below_minimum'].includes(w.code))) blocked++;
     }
     return { gross, payout, cost, finals, drafts, blocked };
   }, [employees]);
@@ -352,6 +353,10 @@ export default function PayrollPage() {
             </div>
           )}
         </Card>
+
+        {data && !data.unsupported && (
+          <ZeitkontenCard year={year} month={month} canManage={canManage} onChanged={load} refresh={data} />
+        )}
 
         <ContributionSummary employees={employees} />
 

@@ -255,7 +255,7 @@ export default function ProfileScreen() {
   const [savingSig,     setSavingSig]     = useState(false);
   const [siteMap,       setSiteMap]       = useState<Map<string, SiteInfo>>(new Map());
   const [assignmentSiteMap, setAssignmentSiteMap] = useState<Map<string, string>>(new Map());
-  const [rolloverMinutes, setRolloverMinutes] = useState(0); // Übertrag aus letzter Abrechnung
+  const [rolloverMinutes, setRolloverMinutes] = useState(0); // Guthaben Arbeitszeitkonto
 
   const now   = new Date();
   const month = now.getMonth();
@@ -272,7 +272,6 @@ export default function ProfileScreen() {
       const prevY = month === 0 ? year - 1 : year;
       const start = `${prevY}-${String(prevM + 1).padStart(2, '0')}-21T00:00:00.000Z`;
       const end   = `${year}-${String(month + 1).padStart(2, '0')}-20T23:59:59.999Z`;
-      const periodStart = `${prevY}-${String(prevM + 1).padStart(2, '0')}-21`;
       const [entriesRes, userRes, sitesRes, assignmentsRes, rolloverRes] = await Promise.all([
         apiData<MonthEntry[]>({
           action: 'query_range', table: 'time_entries',
@@ -295,9 +294,10 @@ export default function ProfileScreen() {
           filters: { company_id: user.companyId },
           select: 'id,job_site_id',
         }),
-        apiFetch<{ data: { rollover_minutes: number } | null }>('/api/payroll', {
+        // Guthaben des Arbeitszeitkontos (Stand nach der letzten abgeschlossenen Abrechnung)
+        apiFetch<{ data: { active: boolean; balance: number } | null }>('/api/payroll', {
           method: 'POST',
-          body: { action: 'prev_rollover', companyId: user.companyId, employeeId: user.id, beforePeriodStart: periodStart },
+          body: { action: 'zeitkonto_ledger', employeeId: user.id },
         }).catch(() => ({ data: null })),
       ]);
       const siteMap = new Map<string, SiteInfo>();
@@ -314,7 +314,7 @@ export default function ProfileScreen() {
       );
       setSiteMap(siteMap);
       setAssignmentSiteMap(assignmentMap);
-      setRolloverMinutes(rolloverRes.data?.rollover_minutes ?? 0);
+      setRolloverMinutes(rolloverRes.data?.active ? Math.max(0, rolloverRes.data.balance) : 0);
       const sigData = (userRes.data ?? [])[0]?.signature_data;
       setHasSig(!!sigData);
     } finally { setLoading(false); }

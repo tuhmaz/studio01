@@ -12,6 +12,7 @@ import { hasPermission, normalizeRole, Role } from '@/lib/permissions';
 import { ALWAYS_FORBIDDEN_WRITE_FIELDS } from '@/lib/security';
 import { MediaError, externalizeWorkLogMedia } from '@/lib/media';
 import { isValidBic, isValidIban, normalizeIban, normalizeSvNr } from '@/lib/payroll/validate';
+import { writeAuditLog } from '@/lib/audit';
 
 type FilterValue = string | number | boolean | null;
 type Filters = Record<string, FilterValue>;
@@ -21,7 +22,7 @@ const PAYROLL_USER_COLUMNS = [
   'personal_nr', 'birth_date', 'street', 'postal_code', 'city', 'pay_type', 'monthly_salary',
   'weekly_hours', 'kinderfreibetraege', 'pv_kinder', 'pv_elternschaft', 'konfession', 'krankenkasse',
   'kv_art', 'pkv_beitrag', 'minijob_rv_befreit', 'payment_method', 'iban', 'bic', 'account_holder',
-  'zeitkonto_start_minutes',
+  'zeitkonto_start_minutes', 'zeitkonto_enabled',
 ] as const;
 // Was die Lohnbuchhaltung (payroll.manage) auch ohne users.update ändern darf.
 const PAYROLL_WRITABLE_USER_COLUMNS = new Set<string>([
@@ -154,6 +155,13 @@ function normalizePayrollFields(row: Record<string, unknown>) {
   }
   if (row.pay_type === 'MONTHLY' && 'monthly_salary' in row && !(Number(row.monthly_salary) > 0)) {
     throw new PayrollFieldError('Bitte ein Monatsgehalt angeben.');
+  }
+  if ('zeitkonto_start_minutes' in row) {
+    const m = Number(row.zeitkonto_start_minutes ?? 0);
+    if (!Number.isInteger(m) || m < 0 || m > 744 * 60) {
+      throw new PayrollFieldError('Anfangsbestand des Arbeitszeitkontos: 0 bis 744 Stunden.');
+    }
+    row.zeitkonto_start_minutes = m;
   }
   // Kirchensteuerpflicht ergibt sich aus der Konfession.
   if ('konfession' in row) row.has_church_tax = !!row.konfession;
@@ -746,9 +754,25 @@ export async function POST(req: NextRequest) {
             ? await snapshotAssignments(db, session.companyId,
                 (await db`SELECT id FROM job_assignments WHERE ${whereClause}`).map(r => r.id as string))
             : null;
+          // Anfangsbestand des Arbeitszeitkontos: jede Änderung protokollieren (Lohnunterlage).
+          const zeitkontoBefore = table === 'users' && 'zeitkonto_start_minutes' in rows[0]
+            ? new Map((await db`SELECT id::text AS id, zeitkonto_start_minutes FROM users WHERE ${whereClause}`)
+                .map(r => [r.id as string, Number(r.zeitkonto_start_minutes)]))
+            : null;
           const updated = await db`
             UPDATE ${db(table)} SET ${db(rows[0])} WHERE ${whereClause} RETURNING *
           `;
+          if (zeitkontoBefore) {
+            for (const r of updated) {
+              const old = zeitkontoBefore.get(String(r.id));
+              if (old !== Number(r.zeitkonto_start_minutes)) {
+                await writeAuditLog({
+                  session, action: 'payroll.zeitkonto_start', entityType: 'users', entityId: String(r.id),
+                  oldValue: { minutes: old ?? null }, newValue: { minutes: Number(r.zeitkonto_start_minutes) },
+                });
+              }
+            }
+          }
           // Rolle/Ein-/Austritt geändert → Paketgröße noch eingehalten?
           if (table === 'users') await assertSeatLimit(db, session.companyId);
           if (beforeUpdate) await assertAssignmentStaffEmployed(db, session.companyId, beforeUpdate, updated.map(r => r.id as string));
