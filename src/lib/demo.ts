@@ -82,6 +82,8 @@ export async function purgeCompany(id: string, kind: 'demo' | 'unverified'): Pro
     const guard = kind === 'demo' ? db`is_demo` : db`signup_pending`;
     const [ok] = await db`SELECT 1 FROM companies WHERE id = ${id} AND ${guard}`;
     if (!ok) return;
+    // Unveränderliche Nachweise (Trigger) dürfen in diesem Löschlauf entfernt werden.
+    await db`SELECT set_config('app.purging', ${id}, true)`;
     // Tabellen, die ohne CASCADE auf Konten verweisen, zuerst leeren.
     if (kind === 'demo') await db`DELETE FROM winter_service_logs WHERE company_id = ${id}`;
     await db`DELETE FROM payslips WHERE company_id = ${id}`;

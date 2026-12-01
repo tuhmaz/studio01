@@ -58,6 +58,8 @@ export interface EmployeeMaster {
   iban?: string | null;
   bic?: string | null;
   accountHolder?: string | null;
+  /** Arbeitszeitkonto auch ohne Minijob (nur Stundenlohn). Minijob + Stundenlohn führen es immer. */
+  zeitkontoEnabled?: boolean;
 }
 
 export interface CompanyPayrollSettings {
@@ -75,6 +77,8 @@ export interface PayslipInput {
   workedMinutes: number;
   /** Arbeitszeitkonto vor dieser Abrechnung (Minuten, nur Minijob/Stundenlohn) */
   zeitkontoBefore: number;
+  /** Für diesen Monat festgelegte Auszahlung (Minuten); Rest bleibt auf dem Konto. */
+  plannedPaidMinutes?: number | null;
 }
 
 export interface PayLine {
@@ -129,6 +133,12 @@ export interface PayslipCalc {
     zeitkontoBefore: number;
     zeitkontoAfter: number;
     usesZeitkonto: boolean;
+    /** Auszahlung von Hand festgelegt (sonst automatisch) */
+    planned?: boolean;
+    /** Höchstens auszahlbar (Minijob-Grenze), Minuten */
+    limit?: number | null;
+    /** Mindestens auszuzahlen (vereinbarte Stunden, § 2 Abs. 2 MiLoG), Minuten */
+    minimum?: number;
   };
   lines: PayLine[];
   gesamtbrutto: number;
@@ -164,6 +174,11 @@ export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 10
 const pct = (base: number, rate: number) => round2(base * rate / 100);
 
 function pad(n: number) { return String(n).padStart(2, '0'); }
+/** Minuten als „h:mm“ */
+function fmtMin(m: number) {
+  const v = Math.round(m);
+  return `${v < 0 ? '−' : ''}${Math.floor(Math.abs(v) / 60)}:${pad(Math.abs(v) % 60)}`;
+}
 function isoDate(y: number, m: number, d: number) { return `${y}-${pad(m)}-${pad(d)}`; }
 export function daysInMonth(year: number, month: number) { return new Date(Date.UTC(year, month, 0)).getUTCDate(); }
 
@@ -219,7 +234,10 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
   let paid = worked;
   let overtime = 0;
   let zeitkontoAfter = input.zeitkontoBefore;
-  const usesZeitkonto = isMinijob && e.payType === 'HOURLY';
+  const usesZeitkonto = e.payType === 'HOURLY' && (isMinijob || !!e.zeitkontoEnabled);
+  let planned = false;
+  let limitMinutes: number | null = null;
+  let minimumMinutes = 0;
 
   if (e.payType === 'MONTHLY') {
     const salary = Number(e.monthlySalary ?? 0);
@@ -236,10 +254,37 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
     if (!(rate > 0)) warn('error', 'rate_missing', 'Stundenlohn fehlt.');
     if (usesZeitkonto) {
       const available = worked + Math.max(0, input.zeitkontoBefore);
-      const limitMinutes = rate > 0 ? Math.floor((P.minijobGrenze / rate) * 60) : 0;
-      paid = exitInMonth ? available : Math.min(available, limitMinutes);
+      const target = Math.max(0, Number(e.monthlyTargetHours ?? 0)) * 60;
+      // Minijob: nie über die Geringfügigkeitsgrenze. Sonst ohne Obergrenze.
+      limitMinutes = isMinijob ? (rate > 0 ? Math.floor((P.minijobGrenze / rate) * 60) : 0) : null;
+      // Vereinbarte Stunden sind im Monat zu vergüten (§ 2 Abs. 2 MiLoG); nur Mehrstunden dürfen aufs Konto.
+      minimumMinutes = target > 0 ? Math.min(worked, target) : 0;
+      const automatic = isMinijob
+        ? Math.min(available, limitMinutes ?? available)
+        : target > 0 ? Math.min(available, Math.max(target, minimumMinutes)) : available;
+      const plan = input.plannedPaidMinutes;
+      if (exitInMonth) {
+        paid = available; // Austritt: Guthaben vollständig auszahlen
+      } else if (plan != null && Number.isFinite(plan)) {
+        planned = true;
+        paid = Math.max(0, Math.min(Math.round(plan), available));
+        if (plan > available) {
+          warn('warn', 'plan_capped', `Festgelegt waren ${fmtMin(plan)} Std., verfügbar sind nur ${fmtMin(available)} Std. – ausgezahlt wird das Verfügbare.`);
+        }
+        if (limitMinutes != null && paid > limitMinutes) {
+          warn('error', 'plan_over_limit',
+            `Festgelegte Auszahlung ${fmtMin(paid)} Std. überschreitet die Minijob-Grenze (${fmtMin(limitMinutes)} Std. bei ${rate.toFixed(2).replace('.', ',')} €).`);
+        }
+        if (paid < minimumMinutes) {
+          warn('error', 'plan_below_minimum',
+            `Festgelegte Auszahlung ${fmtMin(paid)} Std. liegt unter den vereinbarten Stunden (${fmtMin(minimumMinutes)} Std.). ` +
+            'Vereinbarte Arbeitszeit muss im Monat vergütet werden (§ 2 Abs. 2 MiLoG).');
+        }
+      } else {
+        paid = automatic;
+      }
       zeitkontoAfter = available - paid;
-      if (exitInMonth && available > limitMinutes) {
+      if (exitInMonth && limitMinutes != null && available > limitMinutes) {
         warn('error', 'exit_payout_over_limit',
           'Austritt: Das Zeitguthaben wird ausgezahlt und überschreitet die Minijob-Grenze. Bitte mit dem Steuerberater klären (Wertguthaben/Einmalzahlung).');
       }
@@ -463,7 +508,10 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
     personengruppe,
     beitragsgruppe,
     einzugsstelle,
-    hours: { worked, paid, overtime, zeitkontoBefore: input.zeitkontoBefore, zeitkontoAfter, usesZeitkonto },
+    hours: {
+      worked, paid, overtime, zeitkontoBefore: input.zeitkontoBefore, zeitkontoAfter, usesZeitkonto,
+      ...(usesZeitkonto ? { planned, limit: limitMinutes, minimum: minimumMinutes } : {}),
+    },
     lines,
     gesamtbrutto,
     steuerbrutto: category === 'MINIJOB' ? 0 : steuerbrutto,
