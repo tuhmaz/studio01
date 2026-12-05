@@ -180,3 +180,47 @@ describe('Korrekturen, Verlauf, Anfangsbestand', () => {
     expect(a).toMatchObject({ limit: null, worked: 2700, paid: 2400, after: 300, minimum: 2400 });
   });
 });
+
+describe('Monate ohne Arbeit', () => {
+  it('Auszahlung aus dem Guthaben, wenn im Monat nicht gearbeitet wurde', async () => {
+    await sql`DELETE FROM time_entries WHERE company_id = ${fx.a.id} AND clock_in_datetime >= '2026-12-01'`;
+    await sql`UPDATE users SET zeitkonto_start_minutes = 100 * 60 WHERE id = ${fx.a.users.WORKER.id}`;
+    expect(await accountOf(dec)).toMatchObject({ before: 6000, worked: 0, paid: LIMIT, after: 6000 - LIMIT, minimum: 0 });
+    const r = await call(payroll, '/api/payroll', await admin(), { action: 'set_hours', ...dec, employeeId: fx.a.users.WORKER.id, paidMinutes: 20 * 60 });
+    expect(r.json.data[0]).toMatchObject({ gross: 300, hours: { worked: 0, paid: 1200, zeitkontoAfter: 4800 } });
+  });
+});
+
+describe('Zahlungsart je Monat, Datum des Anfangsbestands', () => {
+  it('bar nur für diesen Monat; Stunden bleiben automatisch, wenn nur die Zahlungsart geändert wird', async () => {
+    const token = await admin();
+    const r = await call(payroll, '/api/payroll', token, { action: 'set_hours', ...nov, employeeId: fx.a.users.WORKER.id, paidMinutes: null, paymentMethod: 'BAR' });
+    expect(r.status).toBe(200);
+    expect(r.json.data[0]).toMatchObject({ paymentMethod: 'BAR', hours: { paid: LIMIT, planned: false } });
+    expect(await accountOf(nov)).toMatchObject({ paymentMethod: 'BAR', planned: false, plan: { minutes: null, paymentMethod: 'BAR' } });
+    // Dezember bleibt bei der Einstellung des Mitarbeiters
+    expect((await accountOf(dec)).paymentMethod).toBe('UEBERWEISUNG');
+
+    // Stunden festlegen lässt die Zahlungsart stehen
+    const s = await call(payroll, '/api/payroll', token, { action: 'set_hours', ...nov, employeeId: fx.a.users.WORKER.id, paidMinutes: 2400 });
+    expect(s.json.data[0]).toMatchObject({ paymentMethod: 'BAR', hours: { paid: 2400 } });
+
+    // beides zurück → Eintrag weg
+    await call(payroll, '/api/payroll', token, { action: 'set_hours', ...nov, employeeId: fx.a.users.WORKER.id, paidMinutes: null, paymentMethod: null });
+    expect(await sql`SELECT 1 FROM payroll_hour_plans`).toHaveLength(0);
+    const bad = await call(payroll, '/api/payroll', token, { action: 'set_hours', ...nov, employeeId: fx.a.users.WORKER.id, paymentMethod: 'SCHECK' });
+    expect(bad.status).toBe(400);
+  });
+
+  it('Frist des Anfangsbestands läuft ab dem Erfassungsmonat, nicht ab Vertragsbeginn', async () => {
+    const ok = await call(data, '/api/data', await admin(), {
+      action: 'update', table: 'users', filters: { id: fx.a.users.WORKER.id }, data: { zeitkonto_start_minutes: 600 },
+    });
+    expect(ok.status).toBe(200);
+    const [u] = await sql`SELECT zeitkonto_start_date::text AS d FROM users WHERE id = ${fx.a.users.WORKER.id}`;
+    expect(u.d).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const led = await call(payroll, '/api/payroll', await admin(), { action: 'zeitkonto_ledger', employeeId: fx.a.users.WORKER.id });
+    const lot = led.json.data.lots.find((l: { label: string }) => l.label === 'Anfangsbestand');
+    expect(`${lot.year}-${String(lot.month).padStart(2, '0')}`).toBe(u.d.slice(0, 7));
+  });
+});

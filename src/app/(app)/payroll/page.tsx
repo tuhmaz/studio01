@@ -22,6 +22,7 @@ import { useCompanyBranding } from '@/hooks/use-company';
 import { hasPermission } from '@/lib/permissions';
 import { PdfPreviewDialog } from '@/components/reports/PdfPreviewDialog';
 import { buildPayslipPdf, type PayslipPdf } from '@/lib/payroll/payslip-pdf';
+import { buildQuittungPdf } from '@/lib/payroll/quittung-pdf';
 import { PayslipDetailDialog } from '@/components/payroll/PayslipDetailDialog';
 import { ContributionSummary } from '@/components/payroll/ContributionSummary';
 import { ZeitkontenCard } from '@/components/payroll/ZeitkontenCard';
@@ -167,15 +168,17 @@ export default function PayrollPage() {
     } finally { setBusy(null); }
   };
 
-  const showPdf = async (detail: PayslipDetail) => {
-    const title = `Lohnzettel ${detail.snapshot.employee.name} – ${MONTHS[month - 1]} ${year}`;
+  const showPdf = async (detail: PayslipDetail, kind: 'payslip' | 'quittung' = 'payslip') => {
+    const title = `${kind === 'quittung' ? 'Quittung' : 'Lohnzettel'} ${detail.snapshot.employee.name} – ${MONTHS[month - 1]} ${year}`;
     setPdf({ open: true, title, pdf: null });
     try {
       setPdf({
         open: true, title,
-        pdf: await buildPayslipPdf(detail.snapshot, {
-          status: detail.status, version: detail.version, finalizedAt: detail.finalizedAt, logoData: branding.branding?.logoData,
-        }),
+        pdf: kind === 'quittung'
+          ? await buildQuittungPdf(detail.snapshot, { status: detail.status, logoData: branding.branding?.logoData })
+          : await buildPayslipPdf(detail.snapshot, {
+            status: detail.status, version: detail.version, finalizedAt: detail.finalizedAt, logoData: branding.branding?.logoData,
+          }),
       });
     } catch (e: any) {
       setPdf({ open: true, title, pdf: null, error: e.message });
