@@ -8,6 +8,7 @@ import autoTable from 'jspdf-autotable';
 import type { PayslipSnapshot } from './service';
 import { KONFESSIONEN } from './params';
 import { maskIban } from './validate';
+import { payoutSplit } from './engine';
 import { pdfText, embedPdfFont } from '../pdf-fonts';
 
 export interface PayslipPdf { blob: Blob; filename: string }
@@ -205,12 +206,15 @@ export async function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOption
   doc.text(eur(c.auszahlung), W - M - 3, y + 6.5, { align: 'right' });
   y += 14;
   doc.setFont(font, 'normal').setFontSize(7.6).setTextColor(40, 40, 40);
-  doc.text(
-    e.paymentMethod === 'BAR'
-      ? 'Zahlungsart: Barauszahlung gegen Quittung'
-      : `Überweisung an ${t(e.accountHolder || e.name)} · IBAN ${e.iban ? maskIban(e.iban) : '— fehlt —'}`,
-    M, y,
-  );
+  const split = payoutSplit(c, e);
+  const transferTxt = `Überweisung an ${t(e.accountHolder || e.name)} · IBAN ${e.iban ? maskIban(e.iban) : '— fehlt —'}`;
+  if (split.bar > 0 && split.ueberweisung > 0) {
+    doc.text(`${transferTxt}: ${eur(split.ueberweisung)}`, M, y);
+    y += 4;
+    doc.text(`Barauszahlung gegen Quittung: ${eur(split.bar)}`, M, y);
+  } else {
+    doc.text(split.bar > 0 ? 'Zahlungsart: Barauszahlung gegen Quittung' : transferTxt, M, y);
+  }
   y += 5;
 
   // ── Arbeitszeitkonto ───────────────────────────────────────────────────────

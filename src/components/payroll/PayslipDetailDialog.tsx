@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { KONFESSIONEN } from '@/lib/payroll/params';
 import { maskIban } from '@/lib/payroll/validate';
-import type { PayrollWarning } from '@/lib/payroll/engine';
+import { payoutSplit, type PayrollWarning } from '@/lib/payroll/engine';
 import { CONTRACT_LABEL, MONTHS, api, dmy, eur, fmtHours, type OverviewEmployee, type PayslipDetail } from './types';
 
 interface Props {
@@ -92,6 +92,7 @@ export function PayslipDetailDialog({ employee, year, month, canManage, canSettl
   const c = detail?.snapshot.calc;
   const e = detail?.snapshot.employee;
   const status = detail?.status;
+  const split = c && e ? payoutSplit(c, e) : { ueberweisung: 0, bar: 0 } as ReturnType<typeof payoutSplit>;
 
   return (
     <Dialog open={!!employee} onOpenChange={o => !o && onClose()}>
@@ -150,9 +151,16 @@ export function PayslipDetailDialog({ employee, year, month, canManage, canSettl
                 <div className="mt-2 rounded-xl bg-primary text-primary-foreground px-3 py-2">
                   <Row label="Auszahlung" value={eur(c.auszahlung)} strong />
                 </div>
-                <p className="text-xs text-muted-foreground mt-2">
-                  {e.paymentMethod === 'BAR' ? 'Barauszahlung gegen Quittung' : `Überweisung · ${e.iban ? maskIban(e.iban) : 'IBAN fehlt'}`}
-                </p>
+                {split.bar > 0 && split.ueberweisung > 0 ? (
+                  <div className="text-xs text-muted-foreground mt-2 space-y-0.5">
+                    <Row label={`Überweisung · ${e.iban ? maskIban(e.iban) : 'IBAN fehlt'}${split.ueberweisungMinutes != null ? ` · ${fmtHours(split.ueberweisungMinutes)}` : ''}`} value={eur(split.ueberweisung)} />
+                    <Row label={`Bar gegen Quittung${split.barMinutes != null ? ` · ${fmtHours(split.barMinutes)}` : ''}`} value={eur(split.bar)} />
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {split.bar > 0 ? 'Barauszahlung gegen Quittung' : `Überweisung · ${e.iban ? maskIban(e.iban) : 'IBAN fehlt'}`}
+                  </p>
+                )}
               </Block>
 
               <Block title="Arbeitszeit">
@@ -201,7 +209,7 @@ export function PayslipDetailDialog({ employee, year, month, canManage, canSettl
               <Button className="rounded-xl gap-2 font-bold" onClick={() => detail && onPdf(detail)}>
                 <FileText className="w-4 h-4" /> Lohnzettel (PDF)
               </Button>
-              {detail?.snapshot.employee.paymentMethod === 'BAR' && (
+              {detail && payoutSplit(detail.snapshot.calc, detail.snapshot.employee).bar > 0 && (
                 <Button variant="outline" className="rounded-xl gap-2 font-bold" onClick={() => detail && onPdf(detail, 'quittung')}>
                   <Banknote className="w-4 h-4" /> Quittung (PDF)
                 </Button>

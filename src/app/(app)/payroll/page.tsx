@@ -332,7 +332,10 @@ export default function PayrollPage() {
                             {e.personalNr && <span>Nr. {e.personalNr}</span>}
                             <span>{CONTRACT_LABEL[e.contractType]}{f?.category === 'UEBERGANG' && e.contractType !== 'MIDIJOB' ? ' · Übergangsbereich' : ''}</span>
                             <span>{e.payType === 'MONTHLY' ? 'Gehalt' : 'Stundenlohn'}</span>
-                            {e.paymentMethod === 'BAR' && <span>bar</span>}
+                            {(() => {
+                              const pm = (e.draft ?? e.final)?.paymentMethod ?? e.paymentMethod;
+                              return pm === 'BAR' ? <span>bar</span> : pm === 'GEMISCHT' ? <span>Überweisung + bar</span> : null;
+                            })()}
                           </div>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">

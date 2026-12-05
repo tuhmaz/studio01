@@ -79,6 +79,8 @@ export interface PayslipInput {
   zeitkontoBefore: number;
   /** Für diesen Monat festgelegte Auszahlung (Minuten); Rest bleibt auf dem Konto. */
   plannedPaidMinutes?: number | null;
+  /** Davon bar auszuzahlen (Minuten) – Rest per Überweisung. Nur zusammen mit plannedPaidMinutes. */
+  plannedCashMinutes?: number | null;
 }
 
 export interface PayLine {
@@ -153,6 +155,8 @@ export interface PayslipCalc {
   /** steuer- und beitragsfreier Arbeitgeberzuschuss zur privaten KV/PV */
   pkvZuschuss: number;
   auszahlung: number;
+  /** Aufteilung der Auszahlung (netto) auf Überweisung und bar; Stunden nur bei Aufteilung */
+  zahlung: { ueberweisung: number; bar: number; barMinutes?: number; ueberweisungMinutes?: number };
   arbeitgeber: EmployerCosts;
   steuer: { klasse: number; kinderfreibetraege: number; konfession: string | null; kirchensteuerSatz: number };
   rates: { kvGesamt: number; kvZusatz: number; pvArbeitnehmer: number; rv: number; av: number };
@@ -470,6 +474,16 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
   const summeSv = round2(an.kv + an.rv + an.av + an.pv);
   const netto = round2(gesamtbrutto - summeSteuer - summeSv);
   const auszahlung = round2(netto + pkvZuschuss);
+  // Aufteilung bar / Überweisung: anteilig nach Stunden, Cent-Rest auf die Überweisung.
+  let zahlung: PayslipCalc['zahlung'];
+  const cashPlan = input.plannedCashMinutes;
+  if (planned && cashPlan != null && paid > 0) {
+    const barMinutes = Math.max(0, Math.min(Math.round(cashPlan), paid));
+    const bar = round2(auszahlung * (barMinutes / paid));
+    zahlung = { ueberweisung: round2(auszahlung - bar), bar, barMinutes, ueberweisungMinutes: paid - barMinutes };
+  } else {
+    zahlung = e.paymentMethod === 'BAR' ? { ueberweisung: 0, bar: auszahlung } : { ueberweisung: auszahlung, bar: 0 };
+  }
   const agTotal = round2(ag.kv + ag.rv + ag.av + ag.pv + ag.pauschsteuer + ag.u1 + ag.u2 + ag.insolvenzgeld);
 
   // ── 7. Schlüssel ───────────────────────────────────────────────────────────
@@ -489,7 +503,7 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
   }
   if (!e.svNr) warn('warn', 'svnr_missing', 'Sozialversicherungsnummer fehlt (Pflichtangabe nach EBV).');
   if (category !== 'MINIJOB' && !e.krankenkasse) warn('error', 'kk_missing', 'Krankenkasse (Einzugsstelle) fehlt.');
-  if (e.paymentMethod === 'UEBERWEISUNG' && !e.iban) warn('warn', 'iban_missing', 'IBAN fehlt – Überweisung nicht möglich.');
+  if (zahlung.ueberweisung > 0 && !e.iban) warn('warn', 'iban_missing', 'IBAN fehlt – Überweisung nicht möglich.');
   if (!e.street || !e.postalCode || !e.city) warn('info', 'address_missing', 'Anschrift fehlt (Pflichtangabe nach EBV).');
   if (!e.contractStart) warn('info', 'start_missing', 'Eintrittsdatum fehlt (Pflichtangabe nach EBV).');
   if (usesZeitkonto && e.monthlyTargetHours && e.monthlyTargetHours > 0
@@ -523,6 +537,7 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
     netto,
     pkvZuschuss,
     auszahlung,
+    zahlung,
     arbeitgeber: { ...ag, total: agTotal, gesamtkosten: round2(gesamtbrutto + agTotal + pkvZuschuss) },
     steuer: { klasse: taxClass, kinderfreibetraege: e.kinderfreibetraege || 0, konfession: e.konfession || null, kirchensteuerSatz: kirchenpflichtig ? kistSatz : 0 },
     rates: { kvGesamt, kvZusatz, pvArbeitnehmer: pvAnSatz, rv: P.rv / 2, av: P.av / 2 },
@@ -532,3 +547,17 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
 }
 
 export type { PayrollYearParams };
+
+/** Auszahlung aufgeteilt nach Zahlungsweg – auch für ältere Abrechnungen ohne `zahlung`. */
+export function payoutSplit(c: Pick<PayslipCalc, 'auszahlung'> & { zahlung?: PayslipCalc['zahlung'] }, e: Pick<EmployeeMaster, 'paymentMethod'>): PayslipCalc['zahlung'] {
+  if (c.zahlung) return c.zahlung;
+  return e.paymentMethod === 'BAR' ? { ueberweisung: 0, bar: c.auszahlung } : { ueberweisung: c.auszahlung, bar: 0 };
+}
+
+/** Kurzbezeichnung der Zahlungsart: Überweisung, bar oder gemischt. */
+export function payoutMethod(split: PayslipCalc['zahlung']): 'UEBERWEISUNG' | 'BAR' | 'GEMISCHT' | null {
+  if (split.bar > 0 && split.ueberweisung > 0) return 'GEMISCHT';
+  if (split.bar > 0) return 'BAR';
+  if (split.ueberweisung > 0) return 'UEBERWEISUNG';
+  return null;
+}

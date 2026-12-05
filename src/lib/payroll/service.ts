@@ -7,6 +7,8 @@ import { travelDeductionByDay } from '@/lib/travel';
 
 import {
   calculatePayslip,
+  payoutMethod,
+  payoutSplit,
   type CompanyPayrollSettings,
   type EmployeeMaster,
   type PayslipCalc,
@@ -204,11 +206,12 @@ export async function zeitkontoBefore(db: Db, companyId: string, user: Record<st
 /** Festgelegte Auszahlungen (Minuten) des Monats je Mitarbeiter. */
 async function loadHourPlans(db: Db, companyId: string, year: number, month: number) {
   const rows = await db`
-    SELECT employee_id::text AS employee_id, paid_minutes, payment_method FROM payroll_hour_plans
+    SELECT employee_id::text AS employee_id, paid_minutes, cash_minutes, payment_method FROM payroll_hour_plans
      WHERE company_id = ${companyId} AND year = ${year} AND month = ${month}
   `;
   return new Map(rows.map(r => [r.employee_id as string, {
     minutes: r.paid_minutes == null ? null : Number(r.paid_minutes),
+    cashMinutes: r.cash_minutes == null ? null : Number(r.cash_minutes),
     paymentMethod: (r.payment_method as 'BAR' | 'UEBERWEISUNG' | null) ?? null,
   }]));
 }
@@ -239,6 +242,7 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
       workedMinutes: minutes.get(employee.id) ?? 0,
       zeitkontoBefore: await zeitkontoBefore(db, companyId, u, year, month),
       plannedPaidMinutes: plan?.minutes ?? null,
+      plannedCashMinutes: plan?.cashMinutes ?? null,
     }, { pap, provisionalConfirmed: !!status.confirmed });
     if (!calc) continue;
     out.push({ employee, snapshot: { calc, employee, company, workWindow: window } });
@@ -256,7 +260,7 @@ async function insertPayslip(db: Db, companyId: string, actorId: string, p: Comp
             ${p.snapshot.workWindow.from}, ${p.snapshot.workWindow.to},
             ${c.hours.worked}, ${c.hours.paid}, ${c.hours.zeitkontoBefore}, ${c.hours.zeitkontoAfter},
             ${c.gesamtbrutto}, ${c.netto}, ${c.auszahlung}, ${c.arbeitgeber.total},
-            ${p.employee.paymentMethod}, ${db.json(p.snapshot as any)}, ${actorId})
+            ${payoutMethod(payoutSplit(c, p.employee)) ?? p.employee.paymentMethod}, ${db.json(p.snapshot as any)}, ${actorId})
     RETURNING *
   `;
   return row as unknown as PayslipRow;
