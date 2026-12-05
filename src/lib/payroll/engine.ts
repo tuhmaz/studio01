@@ -259,13 +259,19 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
     if (usesZeitkonto) {
       const available = worked + Math.max(0, input.zeitkontoBefore);
       const target = Math.max(0, Number(e.monthlyTargetHours ?? 0)) * 60;
-      // Minijob: nie über die Geringfügigkeitsgrenze. Sonst ohne Obergrenze.
-      limitMinutes = isMinijob ? (rate > 0 ? Math.floor((P.minijobGrenze / rate) * 60) : 0) : null;
+      // Minijob: nie über die Geringfügigkeitsgrenze. Midijob: automatisch nur bis zur
+      // Obergrenze des Übergangsbereichs (inkl. Überstundenzuschlag). Sonst ohne Obergrenze.
+      const isMidijob = e.contractType === 'MIDIJOB';
+      limitMinutes = isMinijob ? (rate > 0 ? Math.floor((P.minijobGrenze / rate) * 60) : 0)
+        : isMidijob ? maxMinutesForGross(P.uebergangsbereichBis, rate, target, company.overtimeSurchargePct)
+        : null;
       // Vereinbarte Stunden sind im Monat zu vergüten (§ 2 Abs. 2 MiLoG); nur Mehrstunden dürfen aufs Konto.
       minimumMinutes = target > 0 ? Math.min(worked, target) : 0;
       const automatic = isMinijob
         ? Math.min(available, limitMinutes ?? available)
-        : target > 0 ? Math.min(available, Math.max(target, minimumMinutes)) : available;
+        : Math.min(target > 0 ? Math.min(available, Math.max(target, minimumMinutes)) : available,
+          // Midijob: Grenze, aber nie unter den vereinbarten Stunden
+          limitMinutes != null ? Math.max(limitMinutes, minimumMinutes) : Infinity);
       const plan = input.plannedPaidMinutes;
       if (exitInMonth) {
         paid = available; // Austritt: Guthaben vollständig auszahlen
@@ -276,8 +282,14 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
           warn('warn', 'plan_capped', `Festgelegt waren ${fmtMin(plan)} Std., verfügbar sind nur ${fmtMin(available)} Std. – ausgezahlt wird das Verfügbare.`);
         }
         if (limitMinutes != null && paid > limitMinutes) {
-          warn('error', 'plan_over_limit',
-            `Festgelegte Auszahlung ${fmtMin(paid)} Std. überschreitet die Minijob-Grenze (${fmtMin(limitMinutes)} Std. bei ${rate.toFixed(2).replace('.', ',')} €).`);
+          if (isMinijob) {
+            warn('error', 'plan_over_limit',
+              `Festgelegte Auszahlung ${fmtMin(paid)} Std. überschreitet die Minijob-Grenze (${fmtMin(limitMinutes)} Std. bei ${rate.toFixed(2).replace('.', ',')} €).`);
+          } else {
+            warn('warn', 'plan_over_midijob',
+              `Festgelegte Auszahlung ${fmtMin(paid)} Std. liegt über der Midijob-Grenze (${fmtMin(limitMinutes)} Std. = ${P.uebergangsbereichBis} €) – ` +
+              'in diesem Monat kein Übergangsbereich, volle Sozialversicherungsbeiträge.');
+          }
         }
         if (paid < minimumMinutes) {
           warn('error', 'plan_below_minimum',
@@ -560,4 +572,19 @@ export function payoutMethod(split: PayslipCalc['zahlung']): 'UEBERWEISUNG' | 'B
   if (split.bar > 0) return 'BAR';
   if (split.ueberweisung > 0) return 'UEBERWEISUNG';
   return null;
+}
+
+/**
+ * Höchste Minutenzahl, deren Brutto (Stundenlohn + Überstundenzuschlag über der
+ * Sollzeit) die Grenze nicht überschreitet.
+ */
+export function maxMinutesForGross(cap: number, rate: number, targetMinutes: number, surchargePct: number): number {
+  if (!(rate > 0)) return 0;
+  const grossAt = (m: number) => {
+    const over = targetMinutes > 0 ? Math.max(0, m - targetMinutes) : 0;
+    return Math.round(((m / 60) * rate + (over / 60) * rate * (surchargePct / 100)) * 100) / 100;
+  };
+  let m = Math.floor((cap / rate) * 60);
+  while (m > 0 && grossAt(m) > cap) m -= 1;
+  return m;
 }
