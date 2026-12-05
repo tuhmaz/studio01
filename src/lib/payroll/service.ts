@@ -3,6 +3,7 @@
  * berechnen, Entwürfe speichern, abschließen und korrigieren.
  */
 import type { Db } from '@/lib/db';
+import { travelDeductionByDay } from '@/lib/travel';
 
 import {
   calculatePayslip,
@@ -24,8 +25,6 @@ export const BLOCKING_WARNINGS = new Set(['rate_missing', 'salary_missing', 'kk_
 const PAYROLL_ROLES = ['WORKER', 'LEADER', 'MANAGER', 'ACCOUNTANT'];
 
 /** Fernobjekt-Regel wie in den Berichten: ab 95 km oder als „remote“ markiert. */
-const REMOTE_KM = 95;
-const MAX_TRAVEL_DEDUCTION_PER_DAY = -60;
 
 export interface PayslipSnapshot {
   calc: PayslipCalc;
@@ -153,13 +152,12 @@ export async function loadPayrollEmployees(db: Db, companyId: string, year: numb
   `;
 }
 
-/** Vergütungsrelevante Minuten je Mitarbeiter (Arbeitszeit + Fahrtabzug, max. −60 Min/Tag). */
+/** Vergütungsrelevante Minuten je Mitarbeiter (Arbeitszeit + Fahrtabzug für Fernobjekte, 60 Min/Tag – siehe lib/travel). */
 export async function loadWorkedMinutes(db: Db, companyId: string, from: string, to: string) {
   const rows = await db`
     SELECT t.employee_id::text AS employee_id,
            (t.clock_in_datetime AT TIME ZONE 'Europe/Berlin')::date::text AS day,
            COALESCE(t.actual_work_minutes, 0)::int AS minutes,
-           COALESCE(t.travel_bonus_minutes, 0)::int AS bonus,
            COALESCE(s.is_remote, FALSE) AS is_remote,
            COALESCE(s.distance_from_hq, 0)::float AS distance
       FROM time_entries t
@@ -169,15 +167,8 @@ export async function loadWorkedMinutes(db: Db, companyId: string, from: string,
        AND (t.clock_in_datetime AT TIME ZONE 'Europe/Berlin')::date BETWEEN ${from} AND ${to}
   `;
   const work = new Map<string, number>();
-  const bonusByDay = new Map<string, number>();
-  for (const r of rows) {
-    work.set(r.employee_id, (work.get(r.employee_id) ?? 0) + r.minutes);
-    const far = r.bonus !== 0 || r.is_remote || r.distance >= REMOTE_KM;
-    if (!far) continue;
-    const key = `${r.employee_id}|${r.day}`;
-    const prev = bonusByDay.get(key) ?? 0;
-    bonusByDay.set(key, Math.max(MAX_TRAVEL_DEDUCTION_PER_DAY, prev + (r.bonus !== 0 ? r.bonus : MAX_TRAVEL_DEDUCTION_PER_DAY)));
-  }
+  for (const r of rows) work.set(r.employee_id, (work.get(r.employee_id) ?? 0) + r.minutes);
+  const bonusByDay = travelDeductionByDay(rows, r => `${r.employee_id}|${r.day}`, r => ({ isRemote: r.is_remote, distanceFromHQ: r.distance }));
   for (const [key, bonus] of bonusByDay) {
     const id = key.split('|')[0];
     work.set(id, (work.get(id) ?? 0) + bonus);

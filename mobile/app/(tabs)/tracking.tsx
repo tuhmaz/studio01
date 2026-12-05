@@ -214,22 +214,8 @@ export default function TrackingScreen() {
   const confirmClockOut = async () => {
     if (!user || !activeEntry) return;
     const site = sites[activeAssign?.job_site_id ?? ''];
-    let travelBonus = 0;
-    if (isRemoteSite(site)) {
-      const completedToday = assignments.filter(a => a.status === 'COMPLETED');
-      let foundNearby = false;
-      for (const prev of completedToday) {
-        if (prev.id === activeAssign?.id) continue;
-        const prevSite = sites[prev.job_site_id ?? ''];
-        if (prevSite?.lat != null && prevSite?.lng != null && site.lat != null && site.lng != null) {
-          if (gpsDistance(site.lat, site.lng, prevSite.lat, prevSite.lng) <= 25000) {
-            foundNearby = true;
-            break;
-          }
-        }
-      }
-      if (!foundNearby) travelBonus = -60;
-    }
+    // Fahrtabzug rechnet der Server aus dem Objekt – für das ganze Team gleich.
+    const travelBonus = 0;
 
     Alert.alert(t('track.clockOut'), t('track.clockOutConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },

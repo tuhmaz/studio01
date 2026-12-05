@@ -452,24 +452,6 @@ export default function TrackingPage() {
     setShowClockOutConfirm(true);
   };
 
-  const calculateTravelBonus = (targetSite: JobSite | null | undefined) => {
-    if (!isRemoteSite(targetSite)) return 0;
-    const targetLocation = targetSite?.location;
-    if (!targetLocation) return -60;
-    const completedToday = assignments.filter(a => a.status === 'COMPLETED');
-    for (const prev of completedToday) {
-      if (prev.id === activeAssignment?.id) continue;
-      const prevSite = jobSites.find(s => s.id === prev.jobSiteId);
-      if (prevSite?.location) {
-        if (getDistanceFromLatLonInMeters(
-          targetLocation.lat, targetLocation.lng,
-          prevSite.location.lat, prevSite.location.lng,
-        ) <= 25000) return 0;
-      }
-    }
-    return -60;
-  };
-
   const handleClockOutConfirmed = async () => {
     setShowClockOutConfirm(false);
     if (!activeAssignment || !isClockedIn) return;
@@ -482,7 +464,6 @@ export default function TrackingPage() {
         ? openTeamEntries
         : openTeamEntries.filter(e => e.employeeId === user?.id);
 
-      const travelBonus = calculateTravelBonus(site);
       let maxMinutes = 0;
 
       // Update each time entry
@@ -501,7 +482,7 @@ export default function TrackingPage() {
             data: {
               clock_out_datetime: clockOutTime,
               actual_work_minutes: mins,
-              travel_bonus_minutes: travelBonus,
+              travel_bonus_minutes: 0, // Fahrtabzug ergibt sich aus dem Objekt (lib/travel)
               status: 'SUBMITTED',
               submission_datetime: new Date().toISOString(),
             },
@@ -575,7 +556,6 @@ export default function TrackingPage() {
 
       if (newWorkerIds.length === 0) throw new Error('Für diese Schicht wurden bereits Zeiteinträge erstellt.');
 
-      const travelBonus = calculateTravelBonus(site);
 
       const manualInsertRes = await fetch('/api/data', {
         method: 'POST',
@@ -592,7 +572,7 @@ export default function TrackingPage() {
             clock_in_datetime: roundedStart.toISOString(),
             clock_out_datetime: roundedEnd.toISOString(),
             actual_work_minutes: mins,
-            travel_bonus_minutes: travelBonus,
+            travel_bonus_minutes: 0, // Fahrtabzug ergibt sich aus dem Objekt (lib/travel)
             status: 'SUBMITTED',
             submission_datetime: new Date().toISOString(),
             gps_verified: false,
@@ -612,7 +592,7 @@ export default function TrackingPage() {
 
       toast({
         title: 'Manueller Eintrag erfolgreich',
-        description: `Für ${newWorkerIds.length} Mitarbeiter erfasst (${mins} Min. + ${travelBonus} Min. Bonus)`,
+        description: `Für ${newWorkerIds.length} Mitarbeiter erfasst (${mins} Min.)`,
       });
       triggerRefreshEntries();
       triggerRefreshAssignments();

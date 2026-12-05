@@ -122,9 +122,8 @@ describe('Ausstempeln', () => {
       expect(e.actual_work_minutes).toBe(240);
       expect(e.submission_datetime).not.toBeNull();
     }
-    // Fahrtzeit-Ausgleich nur für den, der ausstempelt.
-    expect(entries.find(e => e.employee_id === fx.a.users.LEADER.id)?.travel_bonus_minutes).toBe(-60);
-    expect(entries.find(e => e.employee_id === fx.a.users.WORKER.id)?.travel_bonus_minutes).toBe(0);
+    // Der Wert der App wird ignoriert – Fahrtabzug ergibt sich aus dem Objekt, für alle gleich.
+    for (const e of entries) expect(e.travel_bonus_minutes).toBe(0);
     expect((await sql`SELECT status FROM job_assignments WHERE id = 'job-a'`)[0].status).toBe('COMPLETED');
 
     // Wiederholung ändert nichts.
