@@ -74,6 +74,14 @@ describe('Berechnung', () => {
     expect(mj.preview.hours.worked).toBe(9 * (300 - 60));
   });
 
+  it('Nahes Objekt: kein Fahrtabzug, auch wenn die App beim Ausstempeln −60 gespeichert hat (Teamleiter)', async () => {
+    await sql`UPDATE job_sites SET distance_from_hq = 60, is_remote = FALSE WHERE id = ${fx.a.jobSiteId}`;
+    await sql`UPDATE time_entries SET travel_bonus_minutes = -60 WHERE employee_id = ${fx.a.users.WORKER.id}`;
+    const res = await call(payroll, '/api/payroll', await admin(), { action: 'overview', ...nov });
+    const mj = res.json.data.employees.find((e: any) => e.id === fx.a.users.WORKER.id);
+    expect(mj.preview.hours.worked).toBe(45 * 60);
+  });
+
   it('Jahr ohne amtliche Werte wird klar abgelehnt', async () => {
     const res = await call(payroll, '/api/payroll', await admin(), { action: 'overview', year: 2031, month: 1 });
     expect(res.status).toBe(200);

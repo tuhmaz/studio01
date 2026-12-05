@@ -32,6 +32,7 @@ import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 import { useToast } from '@/hooks/use-toast';
 import SiteMediaBrowser from '@/components/tracking/SiteMediaBrowser';
+import { isFarSite, sumDeduction, travelDeductionByDay, TRAVEL_DEDUCTION_PER_DAY } from '@/lib/travel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -182,20 +183,9 @@ function computeMonthlyStats(
       if (!userEntries.length) return null;
 
       const workMinutes = userEntries.reduce((s, e) => s + (e.entry.actualWorkMinutes ?? 0), 0);
-      // Fahrtabzug: max -60 Min pro Tag (nicht pro Einsatz)
-      const bonusPerDay = new Map<string, number>();
-      userEntries.forEach(e => {
-        if (!e.entry.clockInDateTime) return;
-        const day = e.entry.clockInDateTime.split('T')[0];
-        const stored = e.entry.travelBonusMinutes ?? 0;
-        const isFar = stored !== 0
-          ? true
-          : ((e.site?.isRemote ?? false) || Number(e.site?.distanceFromHQ ?? 0) >= 95);
-        if (!isFar) return;
-        const prev = bonusPerDay.get(day) ?? 0;
-        bonusPerDay.set(day, Math.max(-60, prev + (stored !== 0 ? stored : -60)));
-      });
-      const remoteBonusMinutes = Array.from(bonusPerDay.values()).reduce((s, v) => s + v, 0);
+      // Fahrtabzug: 60 Min. je Tag mit Fernobjekt – für jedes Teammitglied gleich (lib/travel)
+      const bonusPerDay = travelDeductionByDay(userEntries, e => e.entry.clockInDateTime?.split('T')[0], e => e.site);
+      const remoteBonusMinutes = sumDeduction(bonusPerDay);
       // Vergütete Zeit = Reine Arbeitszeit + Fahrtabzug (remoteBonusMinutes is negative)
       const billableMinutes = workMinutes + remoteBonusMinutes;
       const targetMinutes = (user.monthlyTargetHours ?? 0) * 60;
@@ -219,11 +209,7 @@ function computeMonthlyStats(
         if (!e.site) return;
         const siteId = e.site.id;
         const day = e.entry.clockInDateTime?.split('T')[0];
-        const stored = e.entry.travelBonusMinutes ?? 0;
-        const isFar = stored !== 0
-          ? true
-          : ((e.site.isRemote ?? false) || Number(e.site.distanceFromHQ ?? 0) >= 95);
-        if (day && isFar) {
+        if (day && isFarSite(e.site)) {
           const key = `${day}__${siteId}`;
           remoteMinutesBySiteAndDay.set(key, (remoteMinutesBySiteAndDay.get(key) ?? 0) + (e.entry.actualWorkMinutes ?? 0));
         }
@@ -236,7 +222,7 @@ function computeMonthlyStats(
             site: e.site,
             minutes: e.entry.actualWorkMinutes ?? 0,
             visits: 1,
-            isRemote: e.site.isRemote,
+            isRemote: isFarSite(e.site),
             remoteDeductionMinutes: 0,
           });
         }
@@ -385,13 +371,8 @@ function toExportEntries(entries: EnrichedEntry[]): LohnExportEntry[] {
   return entries
     .filter(e => e.entry.clockInDateTime && e.entry.clockOutDateTime)
     .map(e => {
-      const isRemote = e.site?.isRemote ?? false;
-      const distanceFromHQ = Number(e.site?.distanceFromHQ ?? 0);
-      const isFarSite = isRemote || distanceFromHQ >= 95;
-
-      // Wenn die Stelle remote ist aber kein Fahrtabzug gespeichert wurde → automatisch -60 anwenden
-      const storedBonus = e.entry.travelBonusMinutes ?? 0;
-      const travelBonusMinutes = storedBonus !== 0 ? storedBonus : (isFarSite ? -60 : 0);
+      // Fahrtabzug je Fernobjekt-Einsatz; der Export begrenzt auf 60 Min. je Tag.
+      const travelBonusMinutes = isFarSite(e.site) ? TRAVEL_DEDUCTION_PER_DAY : 0;
 
       // Objekt: Name; Adresse als „Straße, Ort“ (Ort nicht doppelt)
       const siteName    = e.site?.name || e.assignment?.title || '';
@@ -408,8 +389,8 @@ function toExportEntries(entries: EnrichedEntry[]): LohnExportEntry[] {
         siteName,
         siteAddress,
         region:             e.site?.routeCode || e.site?.region || '',
-        isRemote:           isFarSite,
-        distanceKm:         distanceFromHQ,
+        isRemote:           isFarSite(e.site),
+        distanceKm:         Number(e.site?.distanceFromHQ ?? 0),
         travelBonusMinutes,
         categories:         (e.assignment?.categories ?? []).map(code => serviceLabel(code, e.site?.services as any)),
       };
@@ -576,12 +557,7 @@ function WorkerDetailDialog({
                 const firstIn = new Date(Math.min(...clockIns)).toISOString();
                 
                 // Calculate dynamic day bonus exactly as in computeMonthlyStats
-                const storedDayBonus = dayEntries.reduce((s, e) => s + (e.entry.travelBonusMinutes ?? 0), 0);
-                const isFarDay = dayEntries.some(e => {
-                  const stored = e.entry.travelBonusMinutes ?? 0;
-                  return stored !== 0 ? true : ((e.site?.isRemote ?? false) || Number(e.site?.distanceFromHQ ?? 0) >= 95);
-                });
-                const computedDayBonus = isFarDay ? Math.max(-60, storedDayBonus !== 0 ? storedDayBonus : -60) : storedDayBonus;
+                const computedDayBonus = dayEntries.some(e => isFarSite(e.site)) ? TRAVEL_DEDUCTION_PER_DAY : 0;
                 
                 const netDayMins = totalMins + computedDayBonus;
 

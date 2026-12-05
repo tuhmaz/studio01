@@ -182,7 +182,8 @@ export async function clockOut(db: Db, session: SessionPayload, input: ClockOutI
     UPDATE time_entries t SET
       clock_out_datetime   = greatest(t.clock_in_datetime, ${at.toISOString()}::timestamptz),
       actual_work_minutes  = greatest(0, round(extract(epoch FROM (greatest(t.clock_in_datetime, ${at.toISOString()}::timestamptz) - t.clock_in_datetime)) / 60))::int,
-      travel_bonus_minutes = CASE WHEN t.employee_id = ${session.userId} THEN ${bonus} ELSE t.travel_bonus_minutes END,
+      -- Fahrtabzug ergibt sich aus dem Objekt (lib/travel), nicht aus dem Wert der App.
+      travel_bonus_minutes = 0,
       status               = 'SUBMITTED',
       submission_datetime  = now()
      WHERE t.company_id = ${session.companyId}

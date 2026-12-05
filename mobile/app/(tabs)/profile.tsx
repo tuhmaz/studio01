@@ -342,17 +342,13 @@ export default function ProfileScreen() {
   const bonusPerDay = new Map<string, number>();
   entries.forEach(e => {
     const day    = e.clock_in_datetime.split('T')[0];
-    const stored = e.travel_bonus_minutes ?? 0;
     const resolvedSiteId =
       e.job_site_id ??
       (e.job_assignment_id ? assignmentSiteMap.get(e.job_assignment_id) ?? null : null);
     const site = resolvedSiteId ? siteMap.get(resolvedSiteId) : null;
-    const isFar  = stored !== 0
-      ? true
-      : ((site?.is_remote ?? false) || Number(site?.distance_from_hq ?? 0) >= 95);
+    const isFar  = (site?.is_remote ?? false) || Number(site?.distance_from_hq ?? 0) >= 95;
     if (!isFar) return;
-    const prev = bonusPerDay.get(day) ?? 0;
-    bonusPerDay.set(day, Math.max(-60, prev + (stored !== 0 ? stored : -60)));
+    bonusPerDay.set(day, -60);
   });
   const totalBonusMin = Array.from(bonusPerDay.values()).reduce((s, v) => s + v, 0);
 
