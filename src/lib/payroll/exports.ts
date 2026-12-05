@@ -1,5 +1,6 @@
 /** Exporte der abgeschlossenen Entgeltabrechnungen: Lohnjournal (CSV) und SEPA-Überweisung (pain.001). */
 import type { PayslipRow } from './service';
+import { payoutSplit } from './engine';
 import { normalizeIban } from './validate';
 
 const de = (n: number) => n.toFixed(2).replace('.', ',');
@@ -38,13 +39,18 @@ export function lohnjournalCsv(rows: PayslipRow[]): string {
       c.uebergang ? de(c.uebergang.beArbeitnehmer) : '',
       de(c.abzuege.lohnsteuer), de(c.abzuege.soli), de(c.abzuege.kirchensteuer),
       de(c.abzuege.kv), de(c.abzuege.rv), de(c.abzuege.av), de(c.abzuege.pv),
-      de(c.netto), de(c.pkvZuschuss), de(c.auszahlung), e.paymentMethod === 'BAR' ? 'bar' : 'Überweisung',
+      de(c.netto), de(c.pkvZuschuss), de(c.auszahlung), zahlungsart(payoutSplit(c, e)),
       de(c.arbeitgeber.kv), de(c.arbeitgeber.rv), de(c.arbeitgeber.av), de(c.arbeitgeber.pv),
       de(c.arbeitgeber.pauschsteuer), de(c.arbeitgeber.u1), de(c.arbeitgeber.u2), de(c.arbeitgeber.insolvenzgeld),
       de(c.arbeitgeber.total),
     ].map(csvCell).join(';');
   });
   return '﻿' + [head.map(csvCell).join(';'), ...lines].join('\r\n') + '\r\n';
+}
+
+function zahlungsart(z: { ueberweisung: number; bar: number }) {
+  if (z.bar > 0 && z.ueberweisung > 0) return `Überweisung ${de(z.ueberweisung)} / bar ${de(z.bar)}`;
+  return z.bar > 0 ? 'bar' : 'Überweisung';
 }
 
 /** SEPA erlaubt nur einen eingeschränkten Zeichensatz – Umlaute umschreiben. */
@@ -64,8 +70,10 @@ export interface SepaDebtor { name: string; iban: string; bic?: string | null }
 
 /** SEPA-Sammelüberweisung (pain.001.001.09, Kategorie SALA = Lohn/Gehalt). */
 export function sepaSalaryXml(rows: PayslipRow[], debtor: SepaDebtor, executionDate: string, now = new Date()) {
-  const tx = rows.filter(r => Number(r.payout) > 0);
-  const total = tx.reduce((s, r) => s + Math.round(Number(r.payout) * 100), 0) / 100;
+  // Nur der Überweisungsanteil (bei Aufteilung bar/Überweisung)
+  const amount = (r: PayslipRow) => payoutSplit(r.data.calc, r.data.employee).ueberweisung;
+  const tx = rows.filter(r => amount(r) > 0);
+  const total = tx.reduce((s, r) => s + Math.round(amount(r) * 100), 0) / 100;
   const msgId = sepaText(`LOHN-${now.toISOString().replace(/\D/g, '').slice(0, 14)}`, 35);
   const first = tx[0];
   const remittance = first ? `Lohn/Gehalt ${String(first.month).padStart(2, '0')}/${first.year}` : 'Lohn/Gehalt';
@@ -79,7 +87,7 @@ export function sepaSalaryXml(rows: PayslipRow[], debtor: SepaDebtor, executionD
     return `
       <CdtTrfTxInf>
         <PmtId><EndToEndId>${xml(e2e)}</EndToEndId></PmtId>
-        <Amt><InstdAmt Ccy="EUR">${Number(r.payout).toFixed(2)}</InstdAmt></Amt>${e.bic ? `
+        <Amt><InstdAmt Ccy="EUR">${amount(r).toFixed(2)}</InstdAmt></Amt>${e.bic ? `
         <CdtrAgt><FinInstnId><BICFI>${xml(e.bic)}</BICFI></FinInstnId></CdtrAgt>` : ''}
         <Cdtr><Nm>${xml(holder)}</Nm></Cdtr>
         <CdtrAcct><Id><IBAN>${xml(normalizeIban(e.iban))}</IBAN></Id></CdtrAcct>

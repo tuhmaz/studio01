@@ -14,7 +14,7 @@
  *  Arbeitszeitkonto:
  *  zeitkonten       { year, month }                              alle Konten des Monats
  *  zeitkonto_ledger { employeeId }                               Verlauf (auch die eigene Person)
- *  set_hours        { employeeId, year, month, paidMinutes?|null, paymentMethod?|null, note? }
+ *  set_hours        { employeeId, year, month, paidMinutes?|null, cashMinutes?|null, paymentMethod?|null, note? }
  *                   Auszahlung (Stunden) und Zahlungsart für den Monat festlegen / zurücksetzen
  *  zeitkonto_adjust { employeeId, year, month, minutes, reason }  Korrekturbuchung
  */
@@ -27,6 +27,7 @@ import { assertWritable, BillingError } from '@/lib/billing/entitlement';
 import { PayrollYearUnsupportedError, paramYears } from '@/lib/payroll/params';
 import { payrollYearStatus } from '@/lib/payroll/years';
 import { monthsUntilDue, zeitkontoLedger } from '@/lib/payroll/zeitkonto';
+import { payoutMethod, payoutSplit } from '@/lib/payroll/engine';
 import {
   PayrollError,
   zeitkontoBefore,
@@ -237,7 +238,7 @@ export async function POST(req: NextRequest) {
           `;
           const finalBy = new Map(finals.map(f => [f.employee_id as string, f]));
           const plans = await db`
-            SELECT p.employee_id::text AS employee_id, p.paid_minutes, p.payment_method, p.note, p.set_at, u.name AS set_by
+            SELECT p.employee_id::text AS employee_id, p.paid_minutes, p.cash_minutes, p.payment_method, p.note, p.set_at, u.name AS set_by
               FROM payroll_hour_plans p LEFT JOIN users u ON u.id = p.set_by
              WHERE p.company_id = ${companyId} AND p.year = ${year} AND p.month = ${month}
           `;
@@ -257,7 +258,11 @@ export async function POST(req: NextRequest) {
               name: p.employee.name,
               contractType: p.employee.contractType,
               hourlyRate: p.employee.hourlyRate,
-              paymentMethod: f ? ((typeof f.data === 'string' ? JSON.parse(f.data) : f.data).employee?.paymentMethod ?? p.employee.paymentMethod) : p.employee.paymentMethod,
+              ...(() => {
+                const snap = f ? (typeof f.data === 'string' ? JSON.parse(f.data) : f.data) : p.snapshot;
+                const zahlung = payoutSplit(snap.calc, snap.employee ?? p.employee);
+                return { zahlung, paymentMethod: payoutMethod(zahlung) ?? (snap.employee ?? p.employee).paymentMethod };
+              })(),
               status: f ? 'FINAL' : 'OPEN',
               before: f ? Number(f.zeitkonto_before) : h.zeitkontoBefore,
               worked: f ? Number(f.worked_minutes) : h.worked,
@@ -266,7 +271,7 @@ export async function POST(req: NextRequest) {
               planned: f ? !!fh?.planned : !!h.planned,
               limit: (fh ?? h).limit ?? null,
               minimum: (fh ?? h).minimum ?? 0,
-              plan: plan ? { minutes: plan.paid_minutes == null ? null : Number(plan.paid_minutes), paymentMethod: plan.payment_method ?? null, note: plan.note ?? null, setBy: plan.set_by ?? null, setAt: new Date(plan.set_at).toISOString() } : null,
+              plan: plan ? { minutes: plan.paid_minutes == null ? null : Number(plan.paid_minutes), cashMinutes: plan.cash_minutes == null ? null : Number(plan.cash_minutes), paymentMethod: plan.payment_method ?? null, note: plan.note ?? null, setBy: plan.set_by ?? null, setAt: new Date(plan.set_at).toISOString() } : null,
               threshold50: target > 0 ? Math.round(target * 0.5) : null,
               warnings: p.snapshot.calc.warnings.filter(w => w.code.startsWith('plan_') || w.code === 'zeitkonto_high' || w.code === 'exit_payout_over_limit'),
               // Posten, deren 12-Monats-Frist in höchstens 2 Monaten endet oder abgelaufen ist
@@ -299,7 +304,7 @@ export async function POST(req: NextRequest) {
           if (final) return err('Der Monat ist abgeschlossen. Für eine Änderung zuerst eine Korrektur starten.', 409);
           const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : null;
           const [current] = await db`
-            SELECT paid_minutes, payment_method FROM payroll_hour_plans
+            SELECT paid_minutes, cash_minutes, payment_method FROM payroll_hour_plans
              WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId} AND year = ${year} AND month = ${month}
           `;
           // Stunden: Zahl = festgelegt, null = automatisch; fehlt das Feld, bleibt es, wie es ist.
@@ -317,20 +322,33 @@ export async function POST(req: NextRequest) {
             if (body.paymentMethod !== null && body.paymentMethod !== 'BAR' && body.paymentMethod !== 'UEBERWEISUNG') return err('Ungültige Zahlungsart');
             method = body.paymentMethod;
           }
+          // Aufteilung: davon bar (Minuten), Rest per Überweisung; null = keine Aufteilung.
+          let cash: number | null = current?.cash_minutes ?? null;
+          if ('cashMinutes' in body) {
+            if (body.cashMinutes === null) cash = null;
+            else {
+              cash = Number(body.cashMinutes);
+              if (!Number.isInteger(cash) || cash < 0) return err('Ungültige Stundenzahl (bar)');
+            }
+          }
+          if (cash != null && (minutes == null || cash > minutes)) {
+            return err('Der Baranteil kann nicht größer sein als die festgelegten Stunden.');
+          }
+          if (cash != null) method = null; // Aufteilung ersetzt die Zahlungsart des Monats
           if (minutes == null && method == null) {
             await db`DELETE FROM payroll_hour_plans WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId} AND year = ${year} AND month = ${month}`;
           } else {
             await db`
-              INSERT INTO payroll_hour_plans (company_id, employee_id, year, month, paid_minutes, payment_method, note, set_by)
-              VALUES (${companyId}, ${body.employeeId}, ${year}, ${month}, ${minutes}, ${method}, ${note}, ${session.userId})
+              INSERT INTO payroll_hour_plans (company_id, employee_id, year, month, paid_minutes, cash_minutes, payment_method, note, set_by)
+              VALUES (${companyId}, ${body.employeeId}, ${year}, ${month}, ${minutes}, ${cash}, ${method}, ${note}, ${session.userId})
               ON CONFLICT (company_id, employee_id, year, month)
-              DO UPDATE SET paid_minutes = EXCLUDED.paid_minutes, payment_method = EXCLUDED.payment_method,
+              DO UPDATE SET paid_minutes = EXCLUDED.paid_minutes, cash_minutes = EXCLUDED.cash_minutes, payment_method = EXCLUDED.payment_method,
                             note = EXCLUDED.note, set_by = EXCLUDED.set_by, set_at = NOW()
             `;
           }
           // Entwurf sofort neu rechnen, damit Netto, Auszahlung und Kontostand stimmen.
           const saved = await calculateDrafts(db, companyId, session.userId, year, month, [body.employeeId]);
-          await audit('payroll.set_hours', `${body.employeeId}:${year}-${month}`, { paidMinutes: minutes, paymentMethod: method, note });
+          await audit('payroll.set_hours', `${body.employeeId}:${year}-${month}`, { paidMinutes: minutes, cashMinutes: cash, paymentMethod: method, note });
           return NextResponse.json({ data: saved.map(summarize) });
         }
 

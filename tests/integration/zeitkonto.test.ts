@@ -5,6 +5,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { POST as payroll } from '@/app/api/payroll/route';
 import { POST as data } from '@/app/api/data/route';
+import { GET as payrollExport } from '@/app/api/payroll/export/route';
+import { NextRequest } from 'next/server';
 import { call, seed, sql, tokenFor, type Fixtures } from './helpers';
 
 let fx: Fixtures;
@@ -222,5 +224,40 @@ describe('Zahlungsart je Monat, Datum des Anfangsbestands', () => {
     const led = await call(payroll, '/api/payroll', await admin(), { action: 'zeitkonto_ledger', employeeId: fx.a.users.WORKER.id });
     const lot = led.json.data.lots.find((l: { label: string }) => l.label === 'Anfangsbestand');
     expect(`${lot.year}-${String(lot.month).padStart(2, '0')}`).toBe(u.d.slice(0, 7));
+  });
+});
+
+describe('Auszahlung aufteilen: Überweisung + bar', () => {
+  it('Netto anteilig nach Stunden; SEPA nur mit dem Überweisungsanteil; Journal zeigt beides', async () => {
+    const token = await admin();
+    const r = await call(payroll, '/api/payroll', token, {
+      action: 'set_hours', ...nov, employeeId: fx.a.users.WORKER.id, paidMinutes: 2400, cashMinutes: 900,
+    });
+    expect(r.status).toBe(200);
+    const slip = r.json.data[0];
+    expect(slip.paymentMethod).toBe('GEMISCHT');
+    const [row] = await sql`SELECT payout, data FROM payslips WHERE id = ${slip.id}`;
+    const z = row.data.calc.zahlung;
+    expect(z.barMinutes).toBe(900);
+    expect(z.ueberweisungMinutes).toBe(1500);
+    expect(z.bar).toBe(Math.round(Number(row.payout) * 900 / 2400 * 100) / 100);
+    expect(Math.round((z.bar + z.ueberweisung) * 100)).toBe(Math.round(Number(row.payout) * 100));
+
+    const acc = await accountOf(nov);
+    expect(acc).toMatchObject({ paymentMethod: 'GEMISCHT', paid: 2400, plan: { minutes: 2400, cashMinutes: 900 } });
+
+    // nur Zahlungsart ändern hebt die Aufteilung nicht auf, Baranteil > Stunden ist ungültig
+    const bad = await call(payroll, '/api/payroll', token, { action: 'set_hours', ...nov, employeeId: fx.a.users.WORKER.id, paidMinutes: 600 });
+    expect(bad.status).toBe(400);
+
+    await finalize(nov);
+    await sql`UPDATE companies SET payroll_iban = 'DE02120300000000202051' WHERE id = ${fx.a.id}`;
+    const get = async (q: string) => payrollExport(new NextRequest(`http://localhost/api/payroll/export?${q}`, {
+      headers: { authorization: `Bearer ${token}` },
+    }));
+    const sepa = await (await get('kind=sepa&year=2026&month=11')).text();
+    expect(sepa).toContain(`<InstdAmt Ccy="EUR">${z.ueberweisung.toFixed(2)}</InstdAmt>`);
+    const csv = await (await get('kind=journal&year=2026&month=11')).text();
+    expect(csv).toContain(`Überweisung ${z.ueberweisung.toFixed(2).replace('.', ',')} / bar ${z.bar.toFixed(2).replace('.', ',')}`);
   });
 });

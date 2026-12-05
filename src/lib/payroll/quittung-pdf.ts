@@ -10,6 +10,7 @@ import jsPDF from 'jspdf';
 
 import type { PayslipSnapshot } from './service';
 import { pdfText, embedPdfFont } from '../pdf-fonts';
+import { payoutSplit } from './engine';
 
 export interface QuittungPdf { blob: Blob; filename: string }
 
@@ -75,7 +76,9 @@ export async function buildQuittungPdf(s: PayslipSnapshot, opts: QuittungOptions
   const font = await embedPdfFont(doc);
   const t = (v: string | null | undefined) => pdfText(v, font);
   const monthLabel = `${MONTHS[c.month - 1]} ${c.year}`;
-  const amount = c.auszahlung;
+  const split = payoutSplit(c, e);
+  const amount = split.bar;
+  const mixed = split.bar > 0 && split.ueberweisung > 0;
 
   // ── Kopf ───────────────────────────────────────────────────────────────────
   let x0 = M;
@@ -102,7 +105,7 @@ export async function buildQuittungPdf(s: PayslipSnapshot, opts: QuittungOptions
   // ── Betrag ─────────────────────────────────────────────────────────────────
   let y = 80;
   doc.setDrawColor(...PRIMARY).setLineWidth(0.6).roundedRect(M, y, W - 2 * M, 26, 2, 2, 'S');
-  doc.setTextColor(...MUTED).setFontSize(8.5).text('AUSGEZAHLTER BETRAG (NETTO)', M + 5, y + 7);
+  doc.setTextColor(...MUTED).setFontSize(8.5).text(mixed ? 'BAR AUSGEZAHLTER BETRAG (NETTO)' : 'AUSGEZAHLTER BETRAG (NETTO)', M + 5, y + 7);
   doc.setTextColor(0, 0, 0).setFont(font, 'bold').setFontSize(22).text(eur(amount), M + 5, y + 18);
   doc.setFont(font, 'normal').setFontSize(9).setTextColor(...MUTED)
     .text(t(`in Worten: ${betragInWorten(amount)}`), W - M - 5, y + 18, { align: 'right' });
@@ -119,9 +122,14 @@ export async function buildQuittungPdf(s: PayslipSnapshot, opts: QuittungOptions
   if (addr) row('Anschrift', addr);
   row('Abrechnungsmonat', monthLabel);
   row('Bruttoentgelt', eur(c.gesamtbrutto));
+  if (mixed) {
+    row('Auszahlung gesamt (netto)', eur(c.auszahlung));
+    row('davon per Überweisung', eur(split.ueberweisung));
+    row('davon bar (diese Quittung)', eur(split.bar));
+  }
   const h = c.hours;
   if (h) {
-    row('Bezahlte Stunden', hrs(h.paid));
+    row('Bezahlte Stunden', hrs(h.paid) + (split.barMinutes != null && mixed ? ` (davon bar ${hrs(split.barMinutes)})` : ''));
     if (h.usesZeitkonto) {
       const fromAccount = Math.max(0, h.paid - h.worked);
       row('davon gearbeitet', hrs(Math.min(h.worked, h.paid)));

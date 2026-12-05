@@ -12,6 +12,7 @@ import { hasPermission } from '@/lib/permissions';
 import { writeAuditLog } from '@/lib/audit';
 import { berlinDate } from '@/lib/employment';
 import { lohnjournalCsv, sepaSalaryXml } from '@/lib/payroll/exports';
+import { payoutSplit } from '@/lib/payroll/engine';
 import { isValidIban } from '@/lib/payroll/validate';
 import type { PayslipRow } from '@/lib/payroll/service';
 
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
       if (!company?.payroll_iban || !isValidIban(company.payroll_iban)) {
         return err('Bitte unter Einstellungen → Lohnabrechnung das Firmenkonto (IBAN) hinterlegen.', 409);
       }
-      const transfers = rows.filter(r => r.payment_method === 'UEBERWEISUNG');
+      const transfers = rows.filter(r => payoutSplit(r.data.calc, r.data.employee).ueberweisung > 0);
       const missing = transfers.filter(r => !isValidIban(r.data.employee.iban)).map(r => r.data.employee.name);
       if (missing.length) return err(`IBAN fehlt oder ist ungültig: ${missing.join(', ')}`, 409);
       if (!transfers.length) return err('Keine Überweisungen in diesem Monat (alle bar).', 409);
