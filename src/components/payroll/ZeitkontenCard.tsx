@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Clock, History, Loader2, Lock, PencilLine, Plus, RotateCcw } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -31,6 +32,8 @@ export interface ZeitkontoAccount {
   name: string;
   contractType: string;
   hourlyRate: number;
+  /** Zahlungsart in diesem Monat (Mitarbeiter-Einstellung oder für den Monat geändert) */
+  paymentMethod: 'BAR' | 'UEBERWEISUNG';
   status: 'FINAL' | 'OPEN';
   before: number;
   worked: number;
@@ -39,7 +42,7 @@ export interface ZeitkontoAccount {
   planned: boolean;
   limit: number | null;
   minimum: number;
-  plan: { minutes: number; note: string | null; setBy: string | null; setAt: string } | null;
+  plan: { minutes: number | null; paymentMethod: 'BAR' | 'UEBERWEISUNG' | null; note: string | null; setBy: string | null; setAt: string } | null;
   threshold50: number | null;
   warnings: { level: string; code: string; text: string }[];
   dueSoon: Lot[];
@@ -125,6 +128,7 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
                     <TableCell className="text-right tabular-nums">
                       −{h(a.paid)}
                       {a.planned && <Badge variant="outline" className="ml-2 text-[10px]">festgelegt</Badge>}
+                      {a.paymentMethod === 'BAR' && <Badge variant="outline" className="ml-1 text-[10px] border-amber-300 text-amber-800">bar</Badge>}
                     </TableCell>
                     <TableCell className={`text-right tabular-nums font-black ${high ? 'text-amber-700' : ''}`}>{h(a.after)}</TableCell>
                     <TableCell className="text-xs space-y-1 max-w-xs">
@@ -170,23 +174,37 @@ function PlanDialog({ a, year, month, onClose, onSaved }: {
 }) {
   const { toast } = useToast();
   const available = a.worked + Math.max(0, a.before);
-  const [value, setValue] = useState(a.plan ? h(a.plan.minutes) : h(a.paid));
+  const initialMinutes = a.plan?.minutes ?? a.paid;
+  const [mode, setMode] = useState<'hours' | 'euro'>('hours');
+  const [value, setValue] = useState(h(initialMinutes));
+  const [euroValue, setEuroValue] = useState(((initialMinutes / 60) * a.hourlyRate).toFixed(2).replace('.', ','));
+  const [method, setMethod] = useState<'DEFAULT' | 'BAR' | 'UEBERWEISUNG'>(a.plan?.paymentMethod ?? 'DEFAULT');
   const [note, setNote] = useState(a.plan?.note ?? '');
   const [busy, setBusy] = useState(false);
-  const minutes = parseHours(value);
+  // Nur die Zahlungsart geändert? Dann bleiben die Stunden automatisch.
+  const [touched, setTouched] = useState(false);
+  const euroInput = Number(euroValue.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  const minutes = mode === 'hours'
+    ? parseHours(value)
+    : (euroValue.trim() && Number.isFinite(euroInput) && euroInput >= 0 && a.hourlyRate > 0 ? Math.round((euroInput / a.hourlyRate) * 60) : null);
   const max = a.limit != null ? Math.min(available, a.limit) : available;
-  const problem = minutes == null ? 'Bitte als 40:15 oder 40,25 eingeben.'
-    : minutes > available ? `Mehr als verfügbar (${h(available)} Std.).`
-    : a.limit != null && minutes > a.limit ? `Über der Minijob-Grenze (${h(a.limit)} Std.).`
+  const problem = minutes == null ? (mode === 'hours' ? 'Bitte als 40:15 oder 40,25 eingeben.' : 'Bitte einen Betrag eingeben, z. B. 300 oder 250,50.')
+    : minutes > available ? `Mehr als verfügbar (${h(available)} Std. = ${eurTxt((available / 60) * a.hourlyRate)}).`
+    : a.limit != null && minutes > a.limit ? `Über der Minijob-Grenze (${h(a.limit)} Std. = ${eurTxt((a.limit / 60) * a.hourlyRate)}).`
     : minutes < a.minimum ? `Unter den vereinbarten Stunden (${h(a.minimum)} Std., § 2 Abs. 2 MiLoG).`
     : null;
-  const euro = minutes != null ? (minutes / 60) * a.hourlyRate : 0;
+  const brutto = minutes != null ? Math.round((minutes / 60) * a.hourlyRate * 100) / 100 : 0;
+  const defaultMethod = a.plan?.paymentMethod ? null : a.paymentMethod;
 
   const save = async (paidMinutes: number | null) => {
     setBusy(true);
     try {
-      await api({ action: 'set_hours', employeeId: a.id, year, month, paidMinutes, note: note.trim() || null });
-      toast({ title: paidMinutes == null ? 'Automatische Berechnung' : 'Auszahlung festgelegt', description: `${a.name}: Entwurf neu berechnet.` });
+      await api({
+        action: 'set_hours', employeeId: a.id, year, month,
+        paidMinutes: !touched && a.plan?.minutes == null ? null : paidMinutes,
+        paymentMethod: method === 'DEFAULT' ? null : method, note: note.trim() || null,
+      });
+      toast({ title: paidMinutes == null || (!touched && a.plan?.minutes == null) ? 'Gespeichert' : 'Auszahlung festgelegt', description: `${a.name}: Entwurf neu berechnet.` });
       await onSaved();
       onClose();
     } catch (e: any) {
@@ -198,35 +216,67 @@ function PlanDialog({ a, year, month, onClose, onSaved }: {
 
   return (
     <Dialog open onOpenChange={o => !o && onClose()}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Auszahlung festlegen – {a.name}</DialogTitle>
-          <DialogDescription>Wie viele Stunden werden in {MONTHS[month - 1]} {year} bezahlt? Der Rest bleibt auf dem Arbeitszeitkonto.</DialogDescription>
+          <DialogDescription>Wie viel wird in {MONTHS[month - 1]} {year} bezahlt? Der Rest bleibt auf dem Arbeitszeitkonto.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-2 text-sm">
           <Info label="Guthaben vorher" value={`${h(a.before)} Std.`} />
           <Info label="Gearbeitet" value={`${h(a.worked)} Std.`} />
-          <Info label="Verfügbar" value={`${h(available)} Std.`} strong />
+          <Info label="Verfügbar" value={`${h(available)} Std. · ${eurTxt((available / 60) * a.hourlyRate)}`} strong />
           <Info label="Spielraum" value={`${h(a.minimum)} – ${h(max)} Std.`} />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="plan-hours">Auszuzahlende Stunden</Label>
-          <Input id="plan-hours" inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} className="h-11 text-lg font-bold" />
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor={mode === 'hours' ? 'plan-hours' : 'plan-euro'}>{mode === 'hours' ? 'Auszuzahlende Stunden' : 'Betrag brutto (€)'}</Label>
+            <div className="inline-flex rounded-lg border p-0.5 text-xs font-bold" role="group" aria-label="Eingabe in">
+              {(['hours', 'euro'] as const).map(m => (
+                <button key={m} type="button" aria-pressed={mode === m}
+                  className={`px-2.5 py-1 rounded-md ${mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}
+                  onClick={() => {
+                    // Wert beim Umschalten mitnehmen
+                    if (m === 'euro' && minutes != null) setEuroValue(((minutes / 60) * a.hourlyRate).toFixed(2).replace('.', ','));
+                    if (m === 'hours' && minutes != null) setValue(h(minutes));
+                    setMode(m);
+                  }}>
+                  {m === 'hours' ? 'Stunden' : 'Euro'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {mode === 'hours'
+            ? <Input id="plan-hours" inputMode="decimal" value={value} onChange={e => { setValue(e.target.value); setTouched(true); }} className="h-11 text-lg font-bold" />
+            : <Input id="plan-euro" inputMode="decimal" value={euroValue} onChange={e => { setEuroValue(e.target.value); setTouched(true); }} className="h-11 text-lg font-bold" />}
           {problem
             ? <p className="text-sm text-red-700 flex gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />{problem}</p>
             : minutes != null && (
               <p className="text-sm text-muted-foreground">
-                ≈ {euro.toFixed(2).replace('.', ',')} € brutto · danach auf dem Konto: <b className="text-foreground">{h(available - minutes)} Std.</b>
+                {mode === 'euro' ? <>= <b className="text-foreground">{h(minutes)} Std.</b> × {eurTxt(a.hourlyRate)} = {eurTxt(brutto)} brutto</> : <>≈ {eurTxt(brutto)} brutto</>}
+                {' '}· danach auf dem Konto: <b className="text-foreground">{h(available - minutes)} Std.</b>
+                <br /><span className="text-xs">Der Auszahlungsbetrag (netto) steht nach dem Speichern im Lohnzettel.</span>
               </p>
             )}
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="plan-method">Zahlungsart in diesem Monat</Label>
+          <Select value={method} onValueChange={v => setMethod(v as typeof method)}>
+            <SelectTrigger id="plan-method" className="h-11"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="DEFAULT">Wie beim Mitarbeiter hinterlegt{defaultMethod ? ` (${defaultMethod === 'BAR' ? 'bar' : 'Überweisung'})` : ''}</SelectItem>
+              <SelectItem value="UEBERWEISUNG">Überweisung</SelectItem>
+              <SelectItem value="BAR">Bar gegen Quittung</SelectItem>
+            </SelectContent>
+          </Select>
+          {method === 'BAR' && <p className="text-xs text-muted-foreground">Die Quittung zum Unterschreiben gibt es im Lohnzettel-Dialog des Mitarbeiters.</p>}
         </div>
         <div className="space-y-2">
           <Label htmlFor="plan-note">Notiz (optional)</Label>
           <Textarea id="plan-note" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="z. B. Absprache mit dem Mitarbeiter vom 28.11." />
         </div>
         <DialogFooter className="gap-2 sm:justify-between">
-          {a.plan
-            ? <Button variant="ghost" disabled={busy} onClick={() => save(null)} className="gap-1"><RotateCcw className="w-4 h-4" />Automatisch berechnen</Button>
+          {a.plan?.minutes != null
+            ? <Button variant="ghost" disabled={busy} onClick={() => save(null)} className="gap-1"><RotateCcw className="w-4 h-4" />Stunden automatisch</Button>
             : <span />}
           <div className="flex gap-2">
             <Button variant="outline" onClick={onClose}>Abbrechen</Button>
@@ -239,6 +289,8 @@ function PlanDialog({ a, year, month, onClose, onSaved }: {
     </Dialog>
   );
 }
+
+const eurTxt = (n: number) => `${n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
 function LedgerDialog({ a, canManage, onClose, onAdjust }: {
   a: ZeitkontoAccount; canManage: boolean; onClose: () => void; onAdjust: () => void;

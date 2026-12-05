@@ -65,7 +65,7 @@ export function monthsUntilDue(lot: ZeitkontoLot, year: number, month: number): 
 
 export async function zeitkontoLedger(db: Db, companyId: string, employeeId: string): Promise<ZeitkontoLedger> {
   const [user] = await db`
-    SELECT zeitkonto_start_minutes, contract_start, created_at, contract_type, pay_type, zeitkonto_enabled FROM users
+    SELECT zeitkonto_start_minutes, zeitkonto_start_date::text AS start_date, contract_start, created_at, contract_type, pay_type, zeitkonto_enabled FROM users
      WHERE company_id = ${companyId} AND id::text = ${employeeId}
   `;
   const start = Number(user?.zeitkonto_start_minutes ?? 0);
@@ -110,7 +110,9 @@ export async function zeitkontoLedger(db: Db, companyId: string, employeeId: str
   };
 
   const firstSlip = slips.length ? ym(Number(slips[0].year), Number(slips[0].month)) : null;
-  const startAt = firstSlip != null ? firstSlip - 1 : (() => {
+  // Frist des Anfangsbestands ab dem Erfassungsmonat; ältere Daten ohne Datum wie bisher.
+  const startAt = user?.start_date ? ym(Number(user.start_date.slice(0, 4)), Number(user.start_date.slice(5, 7)))
+    : firstSlip != null ? firstSlip - 1 : (() => {
     const d = new Date(user?.contract_start ?? user?.created_at ?? Date.now());
     return ym(d.getUTCFullYear(), d.getUTCMonth() + 1);
   })();

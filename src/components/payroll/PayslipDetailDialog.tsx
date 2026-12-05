@@ -4,7 +4,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, FileText, Info, Loader2, Lock, PencilLine, RotateCcw, Trash2, UserCog, XCircle,
+  AlertTriangle, Banknote, CheckCircle2, FileText, Info, Loader2, Lock, PencilLine, RotateCcw, Trash2, UserCog, XCircle,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ interface Props {
   canSettle: boolean;
   onClose: () => void;
   onChanged: () => void;
-  onPdf: (detail: PayslipDetail) => void;
+  onPdf: (detail: PayslipDetail, kind?: 'payslip' | 'quittung') => void;
 }
 
 const BLOCKING = new Set(['rate_missing', 'salary_missing', 'kk_missing', 'below_min_wage']);
@@ -201,6 +201,11 @@ export function PayslipDetailDialog({ employee, year, month, canManage, canSettl
               <Button className="rounded-xl gap-2 font-bold" onClick={() => detail && onPdf(detail)}>
                 <FileText className="w-4 h-4" /> Lohnzettel (PDF)
               </Button>
+              {detail?.snapshot.employee.paymentMethod === 'BAR' && (
+                <Button variant="outline" className="rounded-xl gap-2 font-bold" onClick={() => detail && onPdf(detail, 'quittung')}>
+                  <Banknote className="w-4 h-4" /> Quittung (PDF)
+                </Button>
+              )}
               {status === 'DRAFT' && canSettle && (
                 <Button className="rounded-xl gap-2 font-bold bg-emerald-600 hover:bg-emerald-700" disabled={!!busy}
                   onClick={() => run('finalize', { action: 'finalize', ids: [detail!.id] }, r => {

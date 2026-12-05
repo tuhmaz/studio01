@@ -766,6 +766,8 @@ export async function POST(req: NextRequest) {
             for (const r of updated) {
               const old = zeitkontoBefore.get(String(r.id));
               if (old !== Number(r.zeitkonto_start_minutes)) {
+                // Ab dem Erfassungstag läuft die 12-Monats-Frist des Anfangsbestands.
+                await db`UPDATE users SET zeitkonto_start_date = (now() AT TIME ZONE 'Europe/Berlin')::date WHERE id = ${r.id}`;
                 await writeAuditLog({
                   session, action: 'payroll.zeitkonto_start', entityType: 'users', entityId: String(r.id),
                   oldValue: { minutes: old ?? null }, newValue: { minutes: Number(r.zeitkonto_start_minutes) },

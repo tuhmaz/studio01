@@ -204,10 +204,13 @@ export async function zeitkontoBefore(db: Db, companyId: string, user: Record<st
 /** Festgelegte Auszahlungen (Minuten) des Monats je Mitarbeiter. */
 async function loadHourPlans(db: Db, companyId: string, year: number, month: number) {
   const rows = await db`
-    SELECT employee_id::text AS employee_id, paid_minutes FROM payroll_hour_plans
+    SELECT employee_id::text AS employee_id, paid_minutes, payment_method FROM payroll_hour_plans
      WHERE company_id = ${companyId} AND year = ${year} AND month = ${month}
   `;
-  return new Map(rows.map(r => [r.employee_id as string, Number(r.paid_minutes)]));
+  return new Map(rows.map(r => [r.employee_id as string, {
+    minutes: r.paid_minutes == null ? null : Number(r.paid_minutes),
+    paymentMethod: (r.payment_method as 'BAR' | 'UEBERWEISUNG' | null) ?? null,
+  }]));
 }
 
 export interface ComputedPayslip {
@@ -227,12 +230,15 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
   const status = await payrollYearStatus(year, db, pap);
   const out: ComputedPayslip[] = [];
   for (const u of users) {
+    const plan = plans.get(String(u.id));
     const employee = toEmployeeMaster(u);
+    // Zahlungsart nur für diesen Monat abweichend (z. B. bar statt Überweisung)
+    if (plan?.paymentMethod) employee.paymentMethod = plan.paymentMethod;
     const calc = calculatePayslip({
       year, month, employee, company: settings,
       workedMinutes: minutes.get(employee.id) ?? 0,
       zeitkontoBefore: await zeitkontoBefore(db, companyId, u, year, month),
-      plannedPaidMinutes: plans.get(employee.id) ?? null,
+      plannedPaidMinutes: plan?.minutes ?? null,
     }, { pap, provisionalConfirmed: !!status.confirmed });
     if (!calc) continue;
     out.push({ employee, snapshot: { calc, employee, company, workWindow: window } });
