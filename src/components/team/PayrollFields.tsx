@@ -56,6 +56,10 @@ export interface PayrollForm {
   accountHolder: string;
   iban: string;
   bic: string;
+  /** Arbeitszeitkonto auch ohne Minijob führen (nur Stundenlohn) */
+  zeitkontoEnabled: boolean;
+  /** Anfangsbestand des Arbeitszeitkontos, Stunden („12,5“ oder „12:30“) */
+  zeitkontoStart: string;
 }
 
 export const EMPTY_PAYROLL: PayrollForm = {
@@ -64,7 +68,23 @@ export const EMPTY_PAYROLL: PayrollForm = {
   bundesland: 'ST', steuerId: '', svNr: '', krankenkasse: '', kvArt: 'GKV', kvZusatzRate: '2.9', pkvBeitrag: '',
   pvKinder: '0', pvElternschaft: false, minijobRvBefreit: false, personalNr: '', birthDate: '', street: '',
   postalCode: '', city: '', paymentMethod: 'UEBERWEISUNG', accountHolder: '', iban: '', bic: '',
+  zeitkontoEnabled: false, zeitkontoStart: '',
 };
+
+/** „12:30“ oder „12,5“ → Minuten; leer → 0; ungültig → null */
+export function parseHours(v: string): number | null {
+  const t = v.trim();
+  if (!t) return 0;
+  const hm = /^(\d{1,3}):([0-5]\d)$/.exec(t);
+  if (hm) return Number(hm[1]) * 60 + Number(hm[2]);
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 60) : null;
+}
+
+export function formatHours(minutes: number): string {
+  const m = Math.round(minutes);
+  return `${m < 0 ? '−' : ''}${Math.floor(Math.abs(m) / 60)}:${String(Math.abs(m) % 60).padStart(2, '0')}`;
+}
 
 const s = (v: unknown) => (v == null ? '' : String(v));
 
@@ -100,6 +120,8 @@ export function payrollFromRow(row: Record<string, any> | null | undefined): Pay
     accountHolder: s(row.account_holder),
     iban: row.iban ? formatIban(row.iban) : '',
     bic: s(row.bic),
+    zeitkontoEnabled: !!row.zeitkonto_enabled,
+    zeitkontoStart: Number(row.zeitkonto_start_minutes ?? 0) ? formatHours(Number(row.zeitkonto_start_minutes)) : '',
   };
 }
 
@@ -143,6 +165,8 @@ export function payrollToRow(f: PayrollForm) {
     account_holder: textOrNull(f.accountHolder),
     iban: textOrNull(f.iban),
     bic: textOrNull(f.bic),
+    zeitkonto_enabled: f.payType === 'HOURLY' && f.contractType !== 'MINIJOB' ? f.zeitkontoEnabled : false,
+    zeitkonto_start_minutes: parseHours(f.zeitkontoStart) ?? 0,
   };
 }
 
@@ -154,6 +178,8 @@ export function payrollErrors(f: PayrollForm): string[] {
   if (f.steuerId.trim() && !/^\d{11}$/.test(f.steuerId.replace(/\s+/g, ''))) errors.push('Die Steuer-ID hat 11 Ziffern.');
   const kfb = numOrNull(f.kinderfreibetraege) ?? 0;
   if (kfb < 0 || Math.round(kfb * 2) !== kfb * 2) errors.push('Kinderfreibeträge nur in Schritten von 0,5.');
+  const start = parseHours(f.zeitkontoStart);
+  if (start == null || start > 744 * 60) errors.push('Anfangsbestand Arbeitszeitkonto: bitte als 12:30 oder 12,5 Stunden eingeben.');
   return errors;
 }
 
@@ -242,6 +268,28 @@ export function PayrollFields({ value, onChange, disabled }: { value: PayrollFor
           <Field label="Tätigkeit">
             <Input className={input} placeholder="z. B. Hausmeister, Reinigungskraft" value={f.statusTaetigkeit} onChange={e => set('statusTaetigkeit', e.target.value)} />
           </Field>
+          {f.payType === 'HOURLY' && !isMinijob && (
+            <label className="md:col-span-2 flex items-start justify-between gap-4 rounded-xl border bg-muted/30 p-3">
+              <span className="text-sm">
+                <span className="font-bold block">Arbeitszeitkonto führen</span>
+                <span className="text-muted-foreground text-xs">
+                  Ausgezahlt werden die Sollstunden (oder festgelegte Stunden), Mehrstunden gehen aufs Konto.
+                  Schriftliche Vereinbarung nötig; Ausgleich innerhalb von 12 Monaten (§ 2 Abs. 2 MiLoG).
+                </span>
+              </span>
+              <Switch checked={f.zeitkontoEnabled} onCheckedChange={v => set('zeitkontoEnabled', v)} />
+            </label>
+          )}
+          {f.payType === 'HOURLY' && (isMinijob || f.zeitkontoEnabled) && (
+            <Field label="Anfangsbestand Arbeitszeitkonto (Std.)" hint={
+              parseHours(f.zeitkontoStart) == null
+                ? <span className="text-red-600 font-bold">Bitte als 12:30 oder 12,5 eingeben.</span>
+                : 'Guthaben bei Einführung. Gilt bis zur ersten abgeschlossenen Abrechnung; danach Korrekturen in der Lohnabrechnung buchen.'
+            }>
+              <Input className={input} inputMode="decimal" placeholder="0:00" value={f.zeitkontoStart}
+                onChange={e => set('zeitkontoStart', e.target.value)} />
+            </Field>
+          )}
           {isMinijob && (
             <label className="md:col-span-2 flex items-start justify-between gap-4 rounded-xl border bg-muted/30 p-3">
               <span className="text-sm">

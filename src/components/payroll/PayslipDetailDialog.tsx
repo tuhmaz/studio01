@@ -157,7 +157,7 @@ export function PayslipDetailDialog({ employee, year, month, canManage, canSettl
 
               <Block title="Arbeitszeit">
                 <Row label="Gearbeitet (inkl. Fahrtabzug)" value={fmtHours(c.hours.worked)} />
-                <Row label="Vergütet" value={fmtHours(c.hours.paid)} />
+                <Row label={c.hours.planned ? 'Vergütet (festgelegt)' : 'Vergütet'} value={fmtHours(c.hours.paid)} />
                 {c.hours.overtime > 0 && <Row label="davon über Sollzeit" value={fmtHours(c.hours.overtime)} />}
                 {c.hours.usesZeitkonto && (
                   <>
