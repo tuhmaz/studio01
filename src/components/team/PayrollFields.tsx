@@ -273,7 +273,7 @@ export function PayrollFields({ value, onChange, disabled }: { value: PayrollFor
               <span className="text-sm">
                 <span className="font-bold block">Arbeitszeitkonto führen</span>
                 <span className="text-muted-foreground text-xs">
-                  Ausgezahlt werden die Sollstunden (oder festgelegte Stunden), Mehrstunden gehen aufs Konto.
+                  Ausgezahlt werden die Sollstunden (oder festgelegte Stunden), beim Midijob höchstens bis 2.000 €; Mehrstunden gehen aufs Konto.
                   Schriftliche Vereinbarung nötig; Ausgleich innerhalb von 12 Monaten (§ 2 Abs. 2 MiLoG).
                 </span>
               </span>

@@ -17,6 +17,7 @@
  *  set_hours        { employeeId, year, month, paidMinutes?|null, cashMinutes?|null, paymentMethod?|null, note? }
  *                   Auszahlung (Stunden) und Zahlungsart für den Monat festlegen / zurücksetzen
  *  zeitkonto_adjust { employeeId, year, month, minutes, reason }  Korrekturbuchung
+ *  zeitkonto_enable { employeeId, enabled, year?, month? }  Arbeitszeitkonto für Stundenlöhner ein/aus
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant, type Db } from '@/lib/db';
@@ -244,6 +245,10 @@ export async function POST(req: NextRequest) {
           `;
           const planBy = new Map(plans.map(p => [p.employee_id as string, p]));
           const accounts = [];
+          // Stundenlöhner ohne Arbeitszeitkonto – lässt sich hier einschalten.
+          const candidates = previews
+            .filter(p => p.employee.payType === 'HOURLY' && !p.snapshot.calc.hours.usesZeitkonto && !finalBy.has(p.employee.id))
+            .map(p => ({ id: p.employee.id, name: p.employee.name, contractType: p.employee.contractType, worked: p.snapshot.calc.hours.worked }));
           for (const p of previews) {
             const h = p.snapshot.calc.hours;
             const f = finalBy.get(p.employee.id);
@@ -280,7 +285,7 @@ export async function POST(req: NextRequest) {
                 .map(l => ({ ...l, monthsLeft: monthsUntilDue(l, year, month) })),
             });
           }
-          return NextResponse.json({ data: { year, month, accounts } });
+          return NextResponse.json({ data: { year, month, accounts, candidates } });
         }
 
         case 'zeitkonto_ledger': {
@@ -350,6 +355,30 @@ export async function POST(req: NextRequest) {
           const saved = await calculateDrafts(db, companyId, session.userId, year, month, [body.employeeId]);
           await audit('payroll.set_hours', `${body.employeeId}:${year}-${month}`, { paidMinutes: minutes, cashMinutes: cash, paymentMethod: method, note });
           return NextResponse.json({ data: saved.map(summarize) });
+        }
+
+        case 'zeitkonto_enable': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          await ensureEmployee(db, companyId, body.employeeId);
+          const enabled = body.enabled === true;
+          const [u] = await db`
+            UPDATE users SET zeitkonto_enabled = ${enabled}
+             WHERE company_id = ${companyId} AND id::text = ${body.employeeId} AND pay_type = 'HOURLY' AND contract_type <> 'MINIJOB'
+            RETURNING id
+          `;
+          if (!u) return err('Nur für Stundenlöhner, die kein Minijob sind (Minijob führt das Konto immer).', 409);
+          // offene Entwürfe des Monats sofort neu rechnen
+          if (body.year != null) {
+            const { year, month } = period(body);
+            const [draft] = await db`
+              SELECT 1 FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+                 AND year = ${year} AND month = ${month} AND status = 'DRAFT'
+            `;
+            if (draft) await calculateDrafts(db, companyId, session.userId, year, month, [body.employeeId]);
+          }
+          await audit('payroll.zeitkonto_enable', String(body.employeeId), { enabled });
+          return NextResponse.json({ data: { enabled } });
         }
 
         case 'zeitkonto_adjust': {

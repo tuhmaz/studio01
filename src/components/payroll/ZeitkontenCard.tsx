@@ -56,6 +56,9 @@ interface Ledger {
   lots: Lot[];
 }
 
+interface Candidate { id: string; name: string; contractType: string; worked: number }
+const CONTRACT_SHORT: Record<string, string> = { MINIJOB: 'Minijob', MIDIJOB: 'Midijob', TEILZEIT: 'Teilzeit', VOLLZEIT: 'Vollzeit' };
+
 const h = (m: number) => fmtHours(m).replace(' h', '');
 const mm = (y: number, m: number) => `${MONTHS[m - 1].slice(0, 3)} ${y}`;
 
@@ -66,14 +69,17 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
 }) {
   const { toast } = useToast();
   const [accounts, setAccounts] = useState<ZeitkontoAccount[] | null>(null);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [enableFor, setEnableFor] = useState<Candidate | null>(null);
   const [plan, setPlan] = useState<ZeitkontoAccount | null>(null);
   const [ledgerFor, setLedgerFor] = useState<ZeitkontoAccount | null>(null);
   const [adjustFor, setAdjustFor] = useState<ZeitkontoAccount | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const d = await api<{ accounts: ZeitkontoAccount[] }>({ action: 'zeitkonten', year, month });
+      const d = await api<{ accounts: ZeitkontoAccount[]; candidates?: Candidate[] }>({ action: 'zeitkonten', year, month });
       setAccounts(d.accounts);
+      setCandidates(d.candidates ?? []);
     } catch (e: any) {
       toast({ variant: 'destructive', title: 'Arbeitszeitkonten', description: e.message });
     }
@@ -85,7 +91,7 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
   const changed = async () => { onChanged(); };
 
   if (!accounts) return null;
-  if (!accounts.length) return null;
+  if (!accounts.length && !(canManage && candidates.length)) return null;
 
   return (
     <Card className="rounded-3xl border-none shadow-md">
@@ -98,7 +104,7 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
             </p>
           </div>
         </div>
-        <div className="overflow-x-auto">
+        {accounts.length > 0 && <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -120,7 +126,7 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
                     <TableCell>
                       <div className="font-bold">{a.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        {a.contractType === 'MINIJOB' ? 'Minijob' : 'Stundenlohn'}
+                        {CONTRACT_SHORT[a.contractType] ?? 'Stundenlohn'}
                         {a.limit != null && ` · max. ${h(a.limit)} Std.`}
                       </div>
                     </TableCell>
@@ -162,7 +168,24 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
               })}
             </TableBody>
           </Table>
-        </div>
+        </div>}
+        {canManage && candidates.length > 0 && (
+          <div className="rounded-2xl border border-dashed p-3 space-y-2">
+            <p className="text-sm font-bold">Stundenlöhner ohne Arbeitszeitkonto</p>
+            <p className="text-xs text-muted-foreground">
+              Hier wird jede gearbeitete Stunde im selben Monat bezahlt. Mit Arbeitszeitkonto gehen Mehrstunden über der Sollzeit
+              (Midijob: über 2.000 €) aufs Konto und lassen sich später auszahlen.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {candidates.map(c => (
+                <Button key={c.id} size="sm" variant="outline" className="rounded-xl h-8 gap-1.5" onClick={() => setEnableFor(c)}>
+                  <Plus className="w-3.5 h-3.5" />{c.name}
+                  <span className="text-muted-foreground font-normal">· {CONTRACT_SHORT[c.contractType] ?? c.contractType}</span>
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
       </CardContent>
 
       {plan && <PlanDialog a={plan} year={year} month={month} onClose={() => setPlan(null)} onSaved={changed} />}
@@ -170,6 +193,7 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
         <LedgerDialog a={ledgerFor} canManage={canManage} onClose={() => setLedgerFor(null)}
           onAdjust={() => { setAdjustFor(ledgerFor); setLedgerFor(null); }} />
       )}
+      {enableFor && <EnableDialog c={enableFor} year={year} month={month} onClose={() => setEnableFor(null)} onSaved={changed} />}
       {adjustFor && <AdjustDialog a={adjustFor} year={year} month={month} onClose={() => setAdjustFor(null)} onSaved={changed} />}
     </Card>
   );
@@ -209,7 +233,7 @@ function PlanDialog({ a, year, month, onClose, onSaved }: {
   const max = a.limit != null ? Math.min(available, a.limit) : available;
   const problem = m1 == null || m2 == null ? (mode === 'hours' ? 'Bitte als 40:15 oder 40,25 eingeben.' : 'Bitte einen Betrag eingeben, z. B. 300 oder 250,50.')
     : minutes! > available ? `Zusammen mehr als verfügbar (${h(available)} Std. = ${eurTxt((available / 60) * a.hourlyRate)}).`
-    : a.limit != null && minutes! > a.limit ? `Zusammen über der Minijob-Grenze (${h(a.limit)} Std. = ${eurTxt((a.limit / 60) * a.hourlyRate)}).`
+    : a.limit != null && minutes! > a.limit && a.contractType === 'MINIJOB' ? `Zusammen über der Minijob-Grenze (${h(a.limit)} Std. = ${eurTxt((a.limit / 60) * a.hourlyRate)}).`
     : minutes! < a.minimum ? `Unter den vereinbarten Stunden (${h(a.minimum)} Std., § 2 Abs. 2 MiLoG).`
     : null;
   const brutto = (m: number) => Math.round((m / 60) * a.hourlyRate * 100) / 100;
@@ -324,6 +348,11 @@ function PlanDialog({ a, year, month, onClose, onSaved }: {
                 </p>
               </div>
             )}
+          {!problem && a.contractType === 'MIDIJOB' && a.limit != null && minutes != null && minutes > a.limit && (
+            <p className="text-sm text-amber-800 flex gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              Über der Midijob-Grenze ({h(a.limit)} Std. ≈ 2.000 €): in diesem Monat kein Übergangsbereich, volle Beiträge.
+            </p>
+          )}
           {(method === 'BAR' || split) && <p className="text-xs text-muted-foreground">Die Quittung zum Unterschreiben gibt es im Lohnzettel-Dialog des Mitarbeiters.</p>}
         </div>
         <div className="space-y-2">
@@ -340,6 +369,45 @@ function PlanDialog({ a, year, month, onClose, onSaved }: {
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Festlegen'}
             </Button>
           </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EnableDialog({ c, year, month, onClose, onSaved }: {
+  c: Candidate; year: number; month: number; onClose: () => void; onSaved: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api({ action: 'zeitkonto_enable', employeeId: c.id, enabled: true, year, month });
+      toast({ title: 'Arbeitszeitkonto eingeschaltet', description: c.name });
+      await onSaved();
+      onClose();
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Nicht möglich', description: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Arbeitszeitkonto für {c.name}?</DialogTitle>
+          <DialogDescription>
+            Ab {MONTHS[month - 1]} {year} werden die Sollstunden bezahlt{c.contractType === 'MIDIJOB' ? ' (höchstens bis 2.000 €)' : ''};
+            Mehrstunden gehen aufs Konto. Dafür braucht es eine schriftliche Vereinbarung mit dem Mitarbeiter;
+            Guthaben ist innerhalb von 12 Monaten auszugleichen (§ 2 Abs. 2 MiLoG).
+          </DialogDescription>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground">Anfangsbestand und Abschalten: „Team → Mitarbeiter bearbeiten“.</p>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Abbrechen</Button>
+          <Button disabled={busy} onClick={save}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Einschalten'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

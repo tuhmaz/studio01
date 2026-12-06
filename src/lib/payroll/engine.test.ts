@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { calculatePayslip, employmentInMonth, type EmployeeMaster } from './engine';
+import { calculatePayslip, employmentInMonth, maxMinutesForGross, type EmployeeMaster } from './engine';
 import { PayrollYearUnsupportedError } from './params';
 import { bundledPap } from './pap/programs';
 import { isValidIban, isValidSteuerId, isValidSvNr, normalizeIban } from './validate';
@@ -243,5 +243,37 @@ describe('Validierung', () => {
     expect(isValidSvNr('65 180539 W 00 1')).toBe(true);
     expect(isValidSvNr('65180539W002')).toBe(false);
     expect(isValidSvNr('6518053W001')).toBe(false);
+  });
+});
+
+describe('Arbeitszeitkonto (Midijob)', () => {
+  const midi = { contractType: 'MIDIJOB' as const, payType: 'HOURLY' as const, hourlyRate: 20, zeitkontoEnabled: true, krankenkasse: 'AOK' };
+
+  it('automatisch höchstens bis 2.000 €, Rest aufs Konto', () => {
+    const r = calc({ ...midi, monthlyTargetHours: 120 }, { worked: 110 * 60, konto: 10 * 60 });
+    expect(r.hours.limit).toBe(100 * 60);            // 2.000 € / 20 €
+    expect(r.hours.paid).toBe(110 * 60);             // vereinbarte (gearbeitete) Stunden gehen vor
+    // ohne Sollzeit: alles bis zur Grenze, Rest aufs Konto
+    const s = calc({ ...midi, monthlyTargetHours: 0 }, { worked: 110 * 60 });
+    expect(s.hours.paid).toBe(100 * 60);
+    expect(s.gesamtbrutto).toBe(2000);
+    expect(s.hours.zeitkontoAfter).toBe(10 * 60);
+    expect(s.category).toBe('UEBERGANG');
+    // mit Sollzeit: Sollstunden, Mehrstunden aufs Konto
+    const t = calc({ ...midi, monthlyTargetHours: 80 }, { worked: 110 * 60 });
+    expect(t.hours.paid).toBe(80 * 60);
+    expect(t.hours.zeitkontoAfter).toBe(30 * 60);
+  });
+
+  it('Grenze berücksichtigt den Überstundenzuschlag', () => {
+    // 80 Std. Soll × 20 € = 1.600 €, danach 25 €/Std. → 16 Std. = 400 €
+    expect(maxMinutesForGross(2000, 20, 80 * 60, 25)).toBe(96 * 60);
+    expect(maxMinutesForGross(2000, 20, 0, 25)).toBe(100 * 60);
+  });
+
+  it('ohne Schalter kein Konto', () => {
+    const r = calc({ ...midi, zeitkontoEnabled: false, monthlyTargetHours: 80 }, { worked: 110 * 60 });
+    expect(r.hours.usesZeitkonto).toBe(false);
+    expect(r.hours.paid).toBe(110 * 60);
   });
 });

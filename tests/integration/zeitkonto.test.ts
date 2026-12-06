@@ -261,3 +261,31 @@ describe('Auszahlung aufteilen: Überweisung + bar', () => {
     expect(csv).toContain(`Überweisung ${z.ueberweisung.toFixed(2).replace('.', ',')} / bar ${z.bar.toFixed(2).replace('.', ',')}`);
   });
 });
+
+describe('Arbeitszeitkonto für Teilzeit/Midijob einschalten', () => {
+  it('Stundenlöhner ohne Konto erscheinen als Kandidaten und lassen sich einschalten', async () => {
+    await sql`
+      UPDATE users SET contract_type = 'MIDIJOB', zeitkonto_enabled = FALSE, krankenkasse = 'AOK Sachsen-Anhalt', monthly_target_hours = 0, hourly_rate = 15
+       WHERE id = ${fx.a.users.WORKER.id}
+    `;
+    const token = await admin();
+    let r = await call(payroll, '/api/payroll', token, { action: 'zeitkonten', ...nov });
+    expect(r.json.data.accounts.map((a: { id: string }) => a.id)).not.toContain(fx.a.users.WORKER.id);
+    expect(r.json.data.candidates).toEqual(expect.arrayContaining([expect.objectContaining({ id: fx.a.users.WORKER.id, contractType: 'MIDIJOB' })]));
+
+    const worker = await call(payroll, '/api/payroll', await tokenFor(fx.a, 'WORKER'), { action: 'zeitkonto_enable', employeeId: fx.a.users.WORKER.id, enabled: true });
+    expect(worker.status).toBe(403);
+    const ok = await call(payroll, '/api/payroll', token, { action: 'zeitkonto_enable', employeeId: fx.a.users.WORKER.id, enabled: true, ...nov });
+    expect(ok.status).toBe(200);
+
+    const a = await accountOf(nov);
+    expect(a).toMatchObject({ contractType: 'MIDIJOB', limit: Math.floor(2000 / 15 * 60), worked: 2700, paid: 2700 });
+    const [log] = await sql`SELECT 1 FROM audit_logs WHERE action = 'payroll.zeitkonto_enable'`;
+    expect(log).toBeTruthy();
+
+    // Minijob lässt sich nicht umschalten (führt das Konto immer)
+    await sql`UPDATE users SET contract_type = 'MINIJOB' WHERE id = ${fx.a.users.WORKER.id}`;
+    const mj = await call(payroll, '/api/payroll', token, { action: 'zeitkonto_enable', employeeId: fx.a.users.WORKER.id, enabled: false });
+    expect(mj.status).toBe(409);
+  });
+});
