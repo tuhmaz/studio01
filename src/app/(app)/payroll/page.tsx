@@ -152,6 +152,19 @@ export default function PayrollPage() {
     } finally { setBusy(null); }
   };
 
+  const correctTransition = async () => {
+    const n = data?.transitionCorrections?.length ?? 0;
+    if (!n || !window.confirm(`${n} Abrechnung(en) mit dem PAP ${year} neu rechnen? Es entstehen Korrekturentwürfe; die abgeschlossenen Fassungen bleiben erhalten.`)) return;
+    setBusy('transition');
+    try {
+      const created = await api<any[]>({ action: 'correct_transition', year, month });
+      toast({ title: `${created.length} Korrekturentwürfe angelegt`, description: 'In den betroffenen Monaten prüfen und abschließen.' });
+      await load();
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Nicht möglich', description: e.message });
+    } finally { setBusy(null); }
+  };
+
   const download = async (kind: 'journal' | 'sepa') => {
     setBusy(kind);
     try {
@@ -236,10 +249,39 @@ export default function PayrollPage() {
           </div>
         )}
 
-        {data?.yearStatus?.pap && (
+        {data?.yearStatus?.transition ? (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 flex gap-3">
+            <Info className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Übergangsregelung: Lohnsteuer {year} nach dem Programmablaufplan {data.yearStatus.transition.papYear}</p>
+              <p>
+                Der PAP {year} ist noch nicht veröffentlicht ({data.yearStatus.transition.reference}). Abrechnungen lassen sich normal
+                rechnen und abschließen. Sobald das BMF den PAP {year} veröffentlicht, übernimmt ihn Hausmeister Pro automatisch;
+                die bis dahin abgeschlossenen Monate werden dann hier zur Korrektur nach § 41c EStG angeboten.
+              </p>
+            </div>
+          </div>
+        ) : data?.yearStatus?.pap && (
           <p className="text-xs text-muted-foreground -mt-2">
             Lohnsteuer nach amtlichem Programmablaufplan {year} des BMF{data.yearStatus.pap.stand ? ` (Stand ${data.yearStatus.pap.stand})` : ''}.
           </p>
+        )}
+
+        {!!data?.transitionCorrections?.length && (
+          <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950 space-y-2">
+            <p className="font-bold">Lohnsteuer-Korrektur nach § 41c EStG ({data.transitionCorrections.length})</p>
+            <p>
+              Der PAP {year} liegt jetzt vor. Diese abgeschlossenen Abrechnungen wurden übergangsweise nach dem PAP
+              {' '}{data.transitionCorrections[0].papYear} gerechnet:
+              {' '}{data.transitionCorrections.map(c => `${c.name} (${MONTHS[c.month - 1]})`).join(', ')}.
+              „Korrekturen anlegen“ rechnet sie neu (neue Version als Entwurf) – Unterschiede prüfen, dann abschließen.
+            </p>
+            {canManage && (
+              <Button size="sm" className="rounded-xl" disabled={!!busy} onClick={correctTransition}>
+                Korrekturen anlegen
+              </Button>
+            )}
+          </div>
         )}
 
         {/* Kennzahlen */}

@@ -257,7 +257,9 @@ export async function buildPayslipPdf(s: PayslipSnapshot, opts: PayslipPdfOption
   doc.setDrawColor(...LINE).setLineWidth(0.2).line(M, 280, W - M, 280);
   doc.setFontSize(6.6).setTextColor(...MUTED);
   doc.text(
-    `Berechnung nach amtlichem Lohnsteuer-Programmablaufplan ${c.year}${c.pap?.stand ? ` (Stand ${c.pap.stand})` : ''} und den SV-Rechengrößen ${c.year}. ` +
+    (c.pap?.transition
+      ? `Lohnsteuer übergangsweise nach Programmablaufplan ${c.pap.transition.papYear} (${c.pap.transition.reference}); Korrektur nach § 41c EStG folgt. SV-Rechengrößen ${c.year}. `
+      : `Berechnung nach amtlichem Lohnsteuer-Programmablaufplan ${c.year}${c.pap?.stand ? ` (Stand ${c.pap.stand})` : ''} und den SV-Rechengrößen ${c.year}. `) +
     `L = steuer-/beitragspflichtig, F = frei.`,
     M, 284,
   );
