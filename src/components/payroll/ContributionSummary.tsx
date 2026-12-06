@@ -43,7 +43,23 @@ export function ContributionSummary({ employees }: { employees: OverviewEmployee
             Die Meldungen selbst übermittelt Ihr Steuerberater mit zertifizierter Software.
           </p>
         </div>
-        <div className="overflow-x-auto">
+        {/* Handy: eine Karte je Einzugsstelle */}
+        <div className="md:hidden space-y-3">
+          {rows.map(r => (
+            <div key={r.label} className="rounded-2xl border p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-bold min-w-0">{r.label}<span className="block text-xs text-muted-foreground font-normal">{r.people} Beschäftigte</span></div>
+                <div className="font-black tabular-nums shrink-0">{eur(r.total)}</div>
+              </div>
+              <div className="grid grid-cols-3 gap-x-3 gap-y-1 mt-2 text-xs tabular-nums">
+                {([['KV', r.kv], ['PV', r.pv], ['RV', r.rv], ['AV', r.av], ['Umlagen', r.umlagen], ['Pauschst.', r.pauschsteuer]] as const).map(([l, v]) => (
+                  <div key={l}><span className="text-muted-foreground">{l}</span> <b>{eur(v)}</b></div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="overflow-x-auto hidden md:block">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-widest text-muted-foreground border-b">

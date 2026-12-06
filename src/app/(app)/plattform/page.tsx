@@ -243,7 +243,7 @@ export default function PlatformPage() {
       <div className="space-y-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase flex items-center gap-3"><Building2 className="w-9 h-9" />Plattform</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase flex items-center gap-3"><Building2 className="w-9 h-9" />Plattform</h1>
             <p className="text-muted-foreground font-medium mt-1">Alle Kundenfirmen von Hausmeister Pro</p>
           </div>
           <Button className="rounded-xl font-bold gap-2 h-11" onClick={() => setCreating(true)}><Plus className="w-4 h-4" />Neue Kundenfirma</Button>
@@ -280,7 +280,7 @@ export default function PlatformPage() {
           ) : (
             <div className="overflow-x-auto">
               <Table>
-                <TableHeader>
+                <TableHeader className="hidden md:table-header-group">
                   <TableRow>
                     <TableHead>Firma</TableHead>
                     <TableHead>Administrator</TableHead>
@@ -296,13 +296,13 @@ export default function PlatformPage() {
                     const left = daysLeft(c.trialEndsAt);
                     const admin = c.admins[0];
                     return (
-                      <TableRow key={c.id}>
-                        <TableCell>
+                      <TableRow key={c.id} className="relative flex flex-col gap-1 py-3 md:table-row md:py-0">
+                        <TableCell className="py-1 md:py-4 pr-12 md:pr-4">
                           <div className="font-bold">{c.name}</div>
                           <div className="text-xs text-muted-foreground font-mono">{c.id}</div>
                           <div className="text-xs text-muted-foreground">seit {fmtDate(c.createdAt)} · {VIA[c.createdVia ?? ''] ?? '—'}</div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="py-1 md:py-4">
                           {admin ? (
                             <>
                               <div className="font-medium">{admin.name}</div>
@@ -314,7 +314,7 @@ export default function PlatformPage() {
                             </>
                           ) : '—'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="py-1 md:py-4">
                           <Badge className={STATE[e.state].cls}>{STATE[e.state].label}</Badge>
                           <div className="text-xs text-muted-foreground mt-1">
                             {e.state === 'trial' && left != null && `noch ${left} ${left === 1 ? 'Tag' : 'Tage'}`}
@@ -330,12 +330,12 @@ export default function PlatformPage() {
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">
+                        <TableCell className="py-1 md:py-4 md:text-right tabular-nums"><span className="md:hidden text-xs text-muted-foreground">Mitarbeiter: </span>
                           {e.seatsUsed}{e.seatLimit != null && e.state !== 'exempt' ? ` / ${e.seatLimit}` : ''}
                           <div className="text-xs text-muted-foreground">{c.users} Konten</div>
                         </TableCell>
-                        <TableCell className="text-sm">{c.lastLogin ? fmtDate(c.lastLogin) : <span className="text-muted-foreground">—</span>}</TableCell>
-                        <TableCell>
+                        <TableCell className="py-1 md:py-4 text-sm"><span className="md:hidden text-xs text-muted-foreground">Letzte Anmeldung: </span>{c.lastLogin ? fmtDate(c.lastLogin) : <span className="text-muted-foreground">—</span>}</TableCell>
+                        <TableCell className="absolute right-2 top-2 p-0 md:static md:p-4">
                           {!c.isDemo && (
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>

@@ -191,7 +191,7 @@ export default function SettingsPage() {
         {/* Page header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Einstellungen</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase">Einstellungen</h1>
             <p className="text-muted-foreground font-medium">Firmenidentität, Kontakt & Dokumentenvorlagen</p>
           </div>
           <Button

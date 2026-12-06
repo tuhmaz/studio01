@@ -343,7 +343,7 @@ export default function SchedulePage() {
       <div className="space-y-8 animate-in fade-in duration-500">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-6">
           <div className="space-y-1">
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Tourplan</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase">Tourplan</h1>
             <p className="text-muted-foreground flex items-center gap-2 font-medium">
               <CalendarIcon className="w-4 h-4 text-primary" /> {formattedDate}
             </p>

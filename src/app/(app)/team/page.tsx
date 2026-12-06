@@ -406,10 +406,10 @@ export default function TeamPage() {
       <div className="space-y-8">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Teamverwaltung</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase">Teamverwaltung</h1>
             <p className="text-muted-foreground font-medium">Löhne, Rollen & Steuerdaten für Sachsen-Anhalt</p>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
           {canManageUsers && (
             <Button variant="outline" className="font-bold h-12 px-5" asChild>
               <Link href="/import?type=users"><FileSpreadsheet className="mr-2 h-5 w-5" />Excel-Import</Link>

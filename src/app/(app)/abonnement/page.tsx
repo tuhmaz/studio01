@@ -175,7 +175,7 @@ function AbonnementInner() {
     <Shell userRole={role} userName={userProfile?.name ?? ''}>
       <div className="space-y-6 max-w-5xl animate-in fade-in duration-500">
         <div>
-          <h1 className="text-4xl font-black tracking-tight text-primary uppercase flex items-center gap-3"><CreditCard className="w-8 h-8" /> Abonnement</h1>
+          <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase flex items-center gap-3"><CreditCard className="w-8 h-8" /> Abonnement</h1>
           <p className="text-muted-foreground font-medium">Paket, Zahlung und Rechnungen</p>
         </div>
 

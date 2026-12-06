@@ -76,7 +76,7 @@ export default function RegisterPage() {
         <div className="inline-flex p-3 bg-primary/10 rounded-2xl mb-4">
           <MapPin className="text-primary w-10 h-10" />
         </div>
-        <h1 className="text-4xl font-black text-primary mb-2 uppercase tracking-tighter">Unternehmen registrieren</h1>
+        <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black text-primary mb-2 uppercase tracking-tighter">Unternehmen registrieren</h1>
         <p className="text-muted-foreground font-medium">
           Einsatzplanung, Zeiterfassung und Leistungsnachweise für Ihren Hausmeisterservice.
         </p>

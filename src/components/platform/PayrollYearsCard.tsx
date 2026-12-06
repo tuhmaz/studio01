@@ -77,7 +77,7 @@ export function PayrollYearsCard() {
   return (
     <Card className="rounded-3xl border-none shadow-lg">
       <CardContent className="p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
           <div>
             <p className="font-black text-lg flex items-center gap-2"><Landmark className="w-5 h-5" />Lohnabrechnung: amtliche Rechenwerte</p>
             <p className="text-sm text-muted-foreground max-w-3xl">
@@ -87,7 +87,7 @@ export function PayrollYearsCard() {
               Abrechnungen des Jahres abschließen.
             </p>
           </div>
-          <div className="flex flex-col items-start gap-2 shrink-0">
+          <div className="flex flex-col items-start gap-2 lg:shrink-0">
             <input ref={fileRef} type="file" accept=".xml,.xhtml,text/xml,application/xml" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); }} />
             <Button variant="outline" className="rounded-xl gap-2" disabled={!!busy} onClick={() => fileRef.current?.click()}>

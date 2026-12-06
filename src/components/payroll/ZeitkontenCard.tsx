@@ -104,7 +104,68 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
             </p>
           </div>
         </div>
-        {accounts.length > 0 && <div className="overflow-x-auto">
+        {accounts.length > 0 && (() => {
+          const hints = (a: ZeitkontoAccount) => {
+            const high = a.threshold50 != null && a.after > a.threshold50;
+            return (<>
+              {a.warnings.filter(w => w.level === 'error').map(w => <div key={w.code} className="text-red-700 font-semibold">{w.text}</div>)}
+              {high && <div className="text-amber-700">Über 50 % der Sollzeit ({h(a.threshold50!)} Std.)</div>}
+              {a.dueSoon.map(l => (
+                <div key={`${l.year}-${l.month}-${l.label}`} className={l.monthsLeft! < 0 ? 'text-red-700 font-semibold' : 'text-amber-700'}>
+                  {h(l.minutes)} Std. aus {mm(l.year, l.month)} – {l.monthsLeft! < 0 ? 'Frist überschritten' : `bis ${mm(l.dueYear, l.dueMonth)} ausgleichen`}
+                </div>
+              ))}
+              {a.plan?.note && <div className="text-muted-foreground">„{a.plan.note}“</div>}
+            </>);
+          };
+          const paidExtra = (a: ZeitkontoAccount) => (<>
+            {a.planned && <Badge variant="outline" className="ml-2 text-[10px]">festgelegt</Badge>}
+            {a.paymentMethod === 'BAR' && <Badge variant="outline" className="ml-1 text-[10px] border-amber-300 text-amber-800">bar</Badge>}
+            {a.paymentMethod === 'GEMISCHT' && a.zahlung?.barMinutes != null && (
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                Überw. {h(a.zahlung.ueberweisungMinutes ?? 0)} · bar {h(a.zahlung.barMinutes)}
+              </div>
+            )}
+          </>);
+          const actions = (a: ZeitkontoAccount, mobile = false) => (<>
+            {canManage && (a.status === 'FINAL'
+              ? <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mr-2"><Lock className="w-3 h-3" />abgeschlossen</span>
+              : <Button size="sm" variant="outline" className={`rounded-xl gap-1 mr-1 ${mobile ? 'h-10 flex-1' : 'h-8'}`} onClick={() => setPlan(a)}>
+                  <PencilLine className="w-3.5 h-3.5" />Auszahlung
+                </Button>)}
+            <Button size="sm" variant={mobile ? 'outline' : 'ghost'} className={`rounded-xl gap-1 ${mobile ? 'h-10 flex-1' : 'h-8'}`} onClick={() => setLedgerFor(a)}>
+              <History className="w-3.5 h-3.5" />Verlauf
+            </Button>
+          </>);
+          return (<>
+            {/* Handy: Karten */}
+            <div className="md:hidden space-y-3">
+              {accounts.map(a => {
+                const high = a.threshold50 != null && a.after > a.threshold50;
+                return (
+                  <div key={a.id} className="rounded-2xl border p-3 space-y-3">
+                    <div>
+                      <div className="font-bold">{a.name}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {CONTRACT_SHORT[a.contractType] ?? 'Stundenlohn'}{a.limit != null && ` · max. ${h(a.limit)} Std.`}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 text-center text-sm tabular-nums">
+                      {[['Vorher', h(a.before), ''], ['Gearb.', `+${h(a.worked)}`, ''], ['Ausgez.', `−${h(a.paid)}`, ''], ['Nachher', h(a.after), high ? 'text-amber-700 font-black' : 'font-black']].map(([l, v, c]) => (
+                        <div key={l} className="rounded-xl bg-muted/50 py-1.5">
+                          <div className="text-[10px] uppercase font-bold text-muted-foreground">{l}</div>
+                          <div className={c}>{v}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="text-xs">{paidExtra(a)}</div>
+                    <div className="text-xs space-y-1">{hints(a)}</div>
+                    <div className="flex gap-2">{actions(a, true)}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="overflow-x-auto hidden md:block">
           <Table>
             <TableHeader>
               <TableRow>
@@ -120,7 +181,6 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
             <TableBody>
               {accounts.map(a => {
                 const high = a.threshold50 != null && a.after > a.threshold50;
-                const errors = a.warnings.filter(w => w.level === 'error');
                 return (
                   <TableRow key={a.id}>
                     <TableCell>
@@ -132,43 +192,18 @@ export function ZeitkontenCard({ year, month, canManage, onChanged, refresh }: {
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{h(a.before)}</TableCell>
                     <TableCell className="text-right tabular-nums">+{h(a.worked)}</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      −{h(a.paid)}
-                      {a.planned && <Badge variant="outline" className="ml-2 text-[10px]">festgelegt</Badge>}
-                      {a.paymentMethod === 'BAR' && <Badge variant="outline" className="ml-1 text-[10px] border-amber-300 text-amber-800">bar</Badge>}
-                      {a.paymentMethod === 'GEMISCHT' && a.zahlung?.barMinutes != null && (
-                        <div className="text-[11px] text-muted-foreground mt-0.5">
-                          Überw. {h(a.zahlung.ueberweisungMinutes ?? 0)} · bar {h(a.zahlung.barMinutes)}
-                        </div>
-                      )}
-                    </TableCell>
+                    <TableCell className="text-right tabular-nums">−{h(a.paid)}{paidExtra(a)}</TableCell>
                     <TableCell className={`text-right tabular-nums font-black ${high ? 'text-amber-700' : ''}`}>{h(a.after)}</TableCell>
-                    <TableCell className="text-xs space-y-1 max-w-xs">
-                      {errors.map(w => <div key={w.code} className="text-red-700 font-semibold">{w.text}</div>)}
-                      {high && <div className="text-amber-700">Über 50 % der Sollzeit ({h(a.threshold50!)} Std.)</div>}
-                      {a.dueSoon.map(l => (
-                        <div key={`${l.year}-${l.month}-${l.label}`} className={l.monthsLeft! < 0 ? 'text-red-700 font-semibold' : 'text-amber-700'}>
-                          {h(l.minutes)} Std. aus {mm(l.year, l.month)} – {l.monthsLeft! < 0 ? 'Frist überschritten' : `bis ${mm(l.dueYear, l.dueMonth)} ausgleichen`}
-                        </div>
-                      ))}
-                      {a.plan?.note && <div className="text-muted-foreground">„{a.plan.note}“</div>}
-                    </TableCell>
-                    <TableCell className="text-right whitespace-nowrap">
-                      {canManage && (a.status === 'FINAL'
-                        ? <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mr-2"><Lock className="w-3 h-3" />abgeschlossen</span>
-                        : <Button size="sm" variant="outline" className="rounded-xl h-8 gap-1 mr-1" onClick={() => setPlan(a)}>
-                            <PencilLine className="w-3.5 h-3.5" />Auszahlung
-                          </Button>)}
-                      <Button size="sm" variant="ghost" className="rounded-xl h-8 gap-1" onClick={() => setLedgerFor(a)}>
-                        <History className="w-3.5 h-3.5" />Verlauf
-                      </Button>
-                    </TableCell>
+                    <TableCell className="text-xs space-y-1 max-w-xs">{hints(a)}</TableCell>
+                    <TableCell className="text-right whitespace-nowrap">{actions(a)}</TableCell>
                   </TableRow>
                 );
               })}
             </TableBody>
           </Table>
-        </div>}
+            </div>
+          </>);
+        })()}
         {canManage && candidates.length > 0 && (
           <div className="rounded-2xl border border-dashed p-3 space-y-2">
             <p className="text-sm font-bold">Stundenlöhner ohne Arbeitszeitkonto</p>

@@ -1099,7 +1099,7 @@ export default function JobsPage() {
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-white p-8 rounded-[2rem] shadow-xl border border-primary/5">
           <div className="space-y-1">
-            <h1 className="text-4xl font-black uppercase text-primary tracking-tighter flex items-center gap-3">
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black uppercase text-primary tracking-tighter flex items-center gap-3">
               <CalendarDays className="w-8 h-8" /> Monatliche Indizierung
             </h1>
             <p className="text-muted-foreground font-medium">Extraktion des monatlichen Arbeitsbedarfs aus dem Masterplan {new Date().getFullYear()}.</p>
