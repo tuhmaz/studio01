@@ -198,7 +198,7 @@ export default function PayrollPage() {
         {/* Kopf */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase flex items-center gap-3"><Wallet className="w-9 h-9" />Lohnabrechnung</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase flex items-center gap-3"><Wallet className="w-9 h-9" />Lohnabrechnung</h1>
             <p className="text-muted-foreground font-medium mt-1">
               Entgeltabrechnung für Vollzeit, Teilzeit, Midijob und Minijob · Lohnsteuer nach amtlichem PAP
             </p>
@@ -303,8 +303,47 @@ export default function PayrollPage() {
             <div className="py-20 flex justify-center"><Loader2 className="w-7 h-7 animate-spin text-primary" /></div>
           ) : !visible.length ? (
             <div className="py-16 text-center text-muted-foreground">Keine Beschäftigten in diesem Monat.</div>
-          ) : (
-            <div className="overflow-x-auto">
+          ) : (<>
+            {/* Handy: Karten statt Tabelle */}
+            <div className="md:hidden divide-y">
+              {visible.map(e => {
+                const f = current(e).figures;
+                const tax = f ? f.abzuege.lohnsteuer + f.abzuege.soli + f.abzuege.kirchensteuer : 0;
+                const sv = f ? f.abzuege.kv + f.abzuege.pv + f.abzuege.rv + f.abzuege.av : 0;
+                const pm = (e.draft ?? e.final)?.paymentMethod ?? e.paymentMethod;
+                return (
+                  <button key={e.id} type="button" onClick={() => setSelected(e)}
+                    className="w-full text-left p-4 active:bg-primary/5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{e.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {CONTRACT_LABEL[e.contractType]} · {e.payType === 'MONTHLY' ? 'Gehalt' : 'Stundenlohn'}
+                          {pm === 'BAR' ? ' · bar' : pm === 'GEMISCHT' ? ' · Überweisung + bar' : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0"><WarningIcon e={e} /><StatusBadge e={e} /></div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-sm">
+                      <div><div className="text-[10px] uppercase font-bold text-muted-foreground">Stunden</div>
+                        <div className="tabular-nums">{f ? fmtHours(f.hours.paid) : '—'}</div>
+                        {f?.hours.usesZeitkonto && f.hours.zeitkontoAfter !== 0 && <div className="text-[11px] text-amber-700">Konto {fmtHours(f.hours.zeitkontoAfter)}</div>}
+                      </div>
+                      <div><div className="text-[10px] uppercase font-bold text-muted-foreground">Brutto</div>
+                        <div className="tabular-nums font-bold">{f ? eur(f.gross) : '—'}</div></div>
+                      <div className="text-right"><div className="text-[10px] uppercase font-bold text-muted-foreground">Auszahlung</div>
+                        <div className="tabular-nums font-black">{f ? eur(f.payout) : '—'}</div></div>
+                    </div>
+                    {f && (
+                      <div className="text-xs text-red-700 tabular-nums">
+                        Steuern {f.category === 'MINIJOB' ? 'pauschal' : eur(tax)} · SV {eur(sv)}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="overflow-x-auto hidden md:block">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -357,7 +396,7 @@ export default function PayrollPage() {
                 </TableBody>
               </Table>
             </div>
-          )}
+          </>)}
         </Card>
 
         {data && !data.unsupported && (

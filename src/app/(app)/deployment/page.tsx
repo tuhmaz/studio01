@@ -344,7 +344,7 @@ export default function DeploymentPage() {
       <div className="space-y-8 animate-in fade-in duration-500">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Einsatzplanung</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase">Einsatzplanung</h1>
             <p className="text-muted-foreground font-medium">Teilen Sie das Team und die Aufgaben ein.</p>
           </div>
           <div className="flex items-center gap-3 flex-wrap">

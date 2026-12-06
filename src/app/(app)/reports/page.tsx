@@ -1041,7 +1041,7 @@ export default function ReportsPage() {
       <div className="space-y-8 animate-in fade-in duration-500">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase">Berichte</h1>
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase">Berichte</h1>
             <p className="text-muted-foreground font-medium">Monatliche Auswertung & Lohnabrechnung</p>
           </div>
         </div>
@@ -1153,7 +1153,7 @@ export default function ReportsPage() {
                   >
                     <TableCell>
                       <div className="flex items-center gap-3">
-                        <Avatar className="w-9 h-9 shrink-0">
+                        <Avatar className="w-9 h-9 shrink-0 hidden sm:flex">
                           <AvatarFallback className="bg-primary/10 text-primary font-black text-xs">
                             {initials(stats.user.name)}
                           </AvatarFallback>
@@ -1171,7 +1171,7 @@ export default function ReportsPage() {
                       {stats.remoteBonusMinutes !== 0 ? fmtMin(stats.remoteBonusMinutes) : '—'}
                     </TableCell>
                     <TableCell className="text-right font-black text-sm text-primary">{fmtCurrency(stats.brutto)}</TableCell>
-                    <TableCell>
+                    <TableCell className="px-1 sm:px-4">
                       <ChevronRight className="w-4 h-4 text-muted-foreground" />
                     </TableCell>
                   </TableRow>

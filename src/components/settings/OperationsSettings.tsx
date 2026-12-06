@@ -177,7 +177,7 @@ export function TravelSettings({
         title="Standort & Fahrzeiten"
         description="Vom Firmensitz aus berechnet die App Entfernung und Fahrzeit zu jedem Objekt. Objekte über der Fernobjekt-Grenze bekommen die Zusatzzeit gutgeschrieben."
       >
-        <div className={`rounded-2xl border p-4 flex items-center justify-between gap-4 ${hqSet ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+        <div className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-4 ${hqSet ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
           <div className="min-w-0">
             <p className={`text-sm font-black ${hqSet ? 'text-emerald-800' : 'text-amber-800'}`}>
               {hqSet ? 'Firmensitz bestimmt' : 'Firmensitz noch nicht bestimmt'}

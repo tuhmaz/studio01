@@ -222,7 +222,7 @@ function ImportPageInner() {
       <div className="space-y-6 animate-in fade-in duration-500 max-w-6xl">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-black tracking-tight text-primary uppercase flex items-center gap-3">
+            <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black tracking-tight text-primary uppercase flex items-center gap-3">
               <FileSpreadsheet className="w-8 h-8" /> Import aus Excel
             </h1>
             <p className="text-muted-foreground font-medium">Objekte oder Mitarbeiter aus einer eigenen Tabelle (.xlsx, .xls, .csv) übernehmen</p>

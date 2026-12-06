@@ -173,23 +173,23 @@ export function Shell({ children, userRole, userName }: ShellProps) {
       </Sidebar>
 
       <SidebarInset className="bg-background flex flex-col">
-        <header className="h-16 border-b flex items-center justify-between px-6 bg-white sticky top-0 z-10 print:hidden">
-          <div className="flex items-center gap-4">
-            <SidebarTrigger />
+        <header className="h-14 md:h-16 border-b flex items-center justify-between gap-2 px-3 md:px-6 bg-white sticky top-0 z-20 print:hidden">
+          <div className="flex items-center gap-2 md:gap-4 min-w-0">
+            <SidebarTrigger className="h-10 w-10 md:h-7 md:w-7 shrink-0" />
             <div className="h-6 w-[1px] bg-border hidden md:block" />
-            <h2 className="text-lg font-bold text-primary capitalize hidden md:block">
+            <h2 className="text-base md:text-lg font-bold text-primary capitalize truncate">
               {navItems.find(item => pathname.startsWith(item.href))?.label ?? EXTRA_TITLES[pathname] ?? 'Übersicht'}
             </h2>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <NotificationBell />
-            <Badge className="bg-primary/5 text-primary border-none font-black text-[10px] px-3">
+            <Badge className="bg-primary/5 text-primary border-none font-black text-[10px] px-3 hidden sm:inline-flex">
               SYSTEM LIVE: 2026
             </Badge>
           </div>
         </header>
         <div className="print:hidden"><DemoBanner /><BillingBanner /><VerifyEmailBanner /></div>
-        <main className="flex-1 p-6 md:p-8 max-w-7xl mx-auto w-full print:p-0 print:max-w-none">
+        <main className="flex-1 min-w-0 px-4 py-5 sm:p-6 md:p-8 max-w-7xl mx-auto w-full print:p-0 print:max-w-none">
           {children}
         </main>
       </SidebarInset>

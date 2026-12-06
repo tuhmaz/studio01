@@ -151,7 +151,7 @@ export function ChecklistPanel({ assignmentId, canEdit, onProgress }: Props) {
               key={item.code}
               className={`rounded-2xl border p-3 transition ${status === 'done' ? 'bg-emerald-50 border-emerald-200' : status === 'not_possible' ? 'bg-red-50 border-red-200' : 'bg-white'}`}
             >
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 {status === 'done'
                   ? <Check className="w-5 h-5 text-emerald-600 shrink-0" />
                   : status === 'not_possible'
@@ -181,23 +181,23 @@ export function ChecklistPanel({ assignmentId, canEdit, onProgress }: Props) {
                 {loading ? (
                   <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
                 ) : canEdit && (
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className={`flex items-center gap-1.5 shrink-0 ${status === 'done' || status === 'not_possible' ? '' : 'w-full sm:w-auto justify-end'}`}>
                     {status === 'done' || status === 'not_possible' ? (
                       <Button size="sm" variant="ghost" className="h-9 rounded-xl text-xs font-bold" onClick={() => send(item, { status: 'open' })} title="Zurücksetzen">
                         <Undo2 className="w-4 h-4" />
                       </Button>
                     ) : (
                       <>
-                        <Button size="sm" variant="outline" className="h-9 rounded-xl text-xs font-bold gap-1" onClick={() => pickPhoto(item, 'before')} title="Vorher-Foto">
+                        <Button size="sm" variant="outline" className="h-10 sm:h-9 flex-1 sm:flex-none rounded-xl text-xs font-bold gap-1" onClick={() => pickPhoto(item, 'before')} title="Vorher-Foto">
                           <Camera className="w-4 h-4" /> vorher
                         </Button>
-                        <Button size="sm" variant="outline" className="h-9 rounded-xl text-xs font-bold gap-1" onClick={() => pickPhoto(item, 'after')} title="Nachher-Foto und erledigt">
+                        <Button size="sm" variant="outline" className="h-10 sm:h-9 flex-1 sm:flex-none rounded-xl text-xs font-bold gap-1" onClick={() => pickPhoto(item, 'after')} title="Nachher-Foto und erledigt">
                           <Camera className="w-4 h-4" /> nachher
                         </Button>
-                        <Button size="sm" variant="outline" className="h-9 w-9 p-0 rounded-xl border-red-200 text-red-600 hover:bg-red-50" onClick={() => { setReason(''); setReasonFor(item); }} title="Nicht möglich">
+                        <Button size="sm" variant="outline" className="h-10 w-10 shrink-0 sm:h-9 sm:w-9 p-0 rounded-xl border-red-200 text-red-600 hover:bg-red-50" onClick={() => { setReason(''); setReasonFor(item); }} title="Nicht möglich">
                           <X className="w-4 h-4" />
                         </Button>
-                        <Button size="sm" className="h-9 w-9 p-0 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => send(item, { status: 'done' })} title="Erledigt">
+                        <Button size="sm" className="h-10 w-10 shrink-0 sm:h-9 sm:w-9 p-0 rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => send(item, { status: 'done' })} title="Erledigt">
                           <Check className="w-4 h-4" />
                         </Button>
                       </>
