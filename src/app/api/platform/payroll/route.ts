@@ -7,6 +7,8 @@
  *       { action: 'activate', id, active }     Fassung freigeben / zurücknehmen
  *       { action: 'confirm', year }            vorläufige Werte nach Verkündung bestätigen
  *       { action: 'revoke', year }             Bestätigung zurücknehmen
+ *       { action: 'transition', year, papYear, reference }  Übergangsregelung: LSt nach PAP des Vorjahres
+ *       { action: 'transition_clear', year }   Übergangsregelung aufheben
  *
  * Protokoll im Audit-Log der Betreiberfirma.
  */
@@ -15,7 +17,7 @@ import { getRequestSession, getRequestIp, getUserAgent } from '@/lib/request-con
 import { writeAuditLog } from '@/lib/audit';
 import { isPlatformAdmin } from '@/lib/platform';
 import { PapImportError, fetchPapFromBmf, importPap, setPapActive } from '@/lib/payroll/pap/registry';
-import { confirmPayrollYear, payrollYearsOverview, revokePayrollYear } from '@/lib/payroll/years';
+import { clearPapTransition, confirmPayrollYear, payrollYearsOverview, revokePayrollYear, setPapTransition } from '@/lib/payroll/years';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,6 +78,20 @@ export async function POST(req: NextRequest) {
       case 'revoke': {
         const year = yearOf(body.year);
         await revokePayrollYear(year);
+        result = { year };
+        break;
+      }
+      case 'transition': {
+        const year = yearOf(body.year);
+        const papYear = yearOf(body.papYear ?? year - 1);
+        if (typeof body.reference !== 'string') throw new PapImportError('Fundstelle fehlt');
+        await setPapTransition(year, papYear, body.reference, session.email);
+        result = { year, papYear, reference: body.reference.trim() };
+        break;
+      }
+      case 'transition_clear': {
+        const year = yearOf(body.year);
+        await clearPapTransition(year);
         result = { year };
         break;
       }

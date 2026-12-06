@@ -61,6 +61,27 @@ async function ensureEmployee(db: Db, companyId: string, employeeId: unknown) {
   if (!row) throw new PayrollError('Mitarbeiter nicht gefunden', 404);
 }
 
+/**
+ * Abgeschlossene Abrechnungen eines Jahres, deren Lohnsteuer nach der
+ * Übergangsregelung (PAP des Vorjahres) gerechnet wurde – zu korrigieren,
+ * sobald der PAP des Jahres selbst gilt. Monate mit laufender Korrektur fehlen.
+ */
+async function transitionCorrections(db: Db, companyId: string, year: number, status: { transition: unknown; pap: unknown }) {
+  if (status.transition || !status.pap) return [];
+  const rows = await db`
+    SELECT f.id, f.month, f.data->'employee'->>'name' AS name, f.data->'calc'->'pap'->'transition'->>'papYear' AS pap_year
+      FROM payslips f
+     WHERE f.company_id = ${companyId} AND f.year = ${year} AND f.status = 'FINAL'
+       AND f.data->'calc'->'pap' ? 'transition'
+       AND NOT EXISTS (
+         SELECT 1 FROM payslips d WHERE d.company_id = f.company_id AND d.employee_id = f.employee_id
+            AND d.year = f.year AND d.month = f.month AND d.status = 'DRAFT'
+       )
+     ORDER BY f.month, name
+  `;
+  return rows.map(r => ({ id: r.id as string, month: Number(r.month), name: r.name as string, papYear: Number(r.pap_year) }));
+}
+
 export async function POST(req: NextRequest) {
   const session = await getRequestSession(req);
   if (!session) return err('Nicht authentifiziert', 401);
@@ -134,11 +155,13 @@ export async function POST(req: NextRequest) {
           const [legacy] = await db`
             SELECT count(*)::int AS n FROM payroll_settlements WHERE company_id = ${companyId}
           `;
+          const yearStatus = await payrollYearStatus(year, db);
           return NextResponse.json({
             data: {
               year, month, workWindow: workWindow(year, month), employees, unsupported,
               supportedYears: paramYears(), legacyCount: legacy.n,
-              yearStatus: await payrollYearStatus(year, db),
+              yearStatus,
+              transitionCorrections: await transitionCorrections(db, companyId, year, yearStatus),
             },
           });
         }
@@ -163,6 +186,23 @@ export async function POST(req: NextRequest) {
             await audit('payroll.finalize', f.id, { employeeId: f.employee_id, year: f.year, month: f.month, version: f.version, payout: f.payout });
           }
           return NextResponse.json({ data: { finalized: result.finalized.map(summarize), blocked: result.blocked } });
+        }
+
+        case 'correct_transition': {
+          // § 41c EStG: nach Übergangsregelung abgeschlossene Monate mit dem jetzt geltenden PAP neu rechnen
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          const { year } = period(body);
+          const status = await payrollYearStatus(year, db);
+          const open = await transitionCorrections(db, companyId, year, status);
+          if (!open.length) return err('Keine Abrechnungen zu korrigieren – der PAP des Jahres liegt noch nicht vor oder alles ist korrigiert.', 409);
+          const created = [];
+          for (const c of open) {
+            const row = await startCorrection(db, companyId, session.userId, c.id);
+            await audit('payroll.correct', row.id, { replaces: c.id, version: row.version, reason: 'pap_transition' });
+            created.push(summarize(row));
+          }
+          return NextResponse.json({ data: created });
         }
 
         case 'correct': {

@@ -20,6 +20,8 @@ interface YearRow {
   provisional: { field: string; note: string }[];
   confirmed: { by: string; at: string } | null;
   pap: { source: 'bundled' | 'bmf' | 'upload'; stand: string | null; sha256: string } | null;
+  transition: { papYear: number; reference: string; by: string; at: string } | null;
+  transitionConfigured: { papYear: number; reference: string; by: string; at: string } | null;
   ready: boolean;
   finalizable: boolean;
   missing: string[];
@@ -113,9 +115,11 @@ export function PayrollYearsCard() {
                   <Badge className="bg-amber-500 hover:bg-amber-500 gap-1"><CircleAlert className="w-3 h-3" />Noch nicht rechenbar</Badge>
                 )}
                 <span className="text-sm text-muted-foreground">
-                  Lohnsteuer-PAP: {y.pap ? `${SOURCE[y.pap.source]}${y.pap.stand ? `, Stand ${y.pap.stand}` : ''}` : 'noch nicht veröffentlicht'}
+                  Lohnsteuer-PAP: {y.transition
+                    ? `noch nicht veröffentlicht – übergangsweise PAP ${y.transition.papYear}`
+                    : y.pap ? `${SOURCE[y.pap.source]}${y.pap.stand ? `, Stand ${y.pap.stand}` : ''}` : 'noch nicht veröffentlicht'}
                 </span>
-                {!y.pap && (
+                {(!y.pap || y.transition) && (
                   <Button size="sm" variant="outline" className="rounded-xl gap-1 h-8" disabled={!!busy}
                     onClick={() => post(`fetch-${y.year}`, { action: 'fetch', year: y.year }, d =>
                       d.active ? `PAP ${d.year} übernommen` : `PAP ${d.year} gespeichert – bitte prüfen`)}>
@@ -124,6 +128,38 @@ export function PayrollYearsCard() {
                   </Button>
                 )}
               </div>
+
+              {y.transition ? (
+                <div className="rounded-xl bg-amber-50 text-amber-950 p-3 text-sm space-y-1">
+                  <p className="font-bold">Übergangsregelung aktiv: Lohnsteuer {y.year} nach PAP {y.transition.papYear}</p>
+                  <p>{y.transition.reference} · freigeschaltet von {y.transition.by} am {fmt(y.transition.at)}.</p>
+                  <p className="text-xs">Sobald der PAP {y.year} vorliegt, gilt automatisch dieser; die Firmen sehen dann die Korrekturen nach § 41c EStG.</p>
+                  <Button size="sm" variant="ghost" className="gap-1 h-8" disabled={!!busy}
+                    onClick={() => window.confirm(`Übergangsregelung für ${y.year} aufheben? Danach lässt sich ${y.year} erst mit dem eigenen PAP wieder rechnen.`)
+                      && post(`tclear-${y.year}`, { action: 'transition_clear', year: y.year }, () => `Übergangsregelung ${y.year} aufgehoben`)}>
+                    <Undo2 className="w-3.5 h-3.5" />Aufheben
+                  </Button>
+                </div>
+              ) : y.transitionConfigured ? (
+                <p className="text-xs text-muted-foreground">
+                  Übergangsregelung (PAP {y.transitionConfigured.papYear}, {y.transitionConfigured.reference}) beendet – es gilt der PAP {y.year}.
+                </p>
+              ) : !y.pap && y.hasParams && rows.some(r => r.year === y.year - 1 && r.pap) && (
+                <div>
+                  <Button size="sm" variant="outline" className="rounded-xl gap-1 h-8" disabled={!!busy}
+                    onClick={() => {
+                      const reference = window.prompt(
+                        `Übergangsregelung: Lohnsteuer ${y.year} nach dem PAP ${y.year - 1} berechnen, bis der PAP ${y.year} vorliegt.\n\n` +
+                        'Nur freischalten, wenn das BMF das erlaubt hat. Fundstelle:',
+                        y.year === 2027 ? 'BMF-Schreiben vom 04.12.2026 (IV C 5 - S 2361/00025/017/034)' : '',
+                      );
+                      if (reference != null) post(`trans-${y.year}`, { action: 'transition', year: y.year, papYear: y.year - 1, reference },
+                        () => `Übergangsregelung ${y.year} freigeschaltet`);
+                    }}>
+                    Übergangsregelung freischalten (PAP {y.year - 1})
+                  </Button>
+                </div>
+              )}
 
               {!y.hasParams && <p className="text-sm text-amber-800">Sozialversicherungs-Rechenwerte {y.year} fehlen – sie kommen mit einem Update.</p>}
 

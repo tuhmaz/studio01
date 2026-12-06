@@ -161,7 +161,7 @@ export interface PayslipCalc {
   steuer: { klasse: number; kinderfreibetraege: number; konfession: string | null; kirchensteuerSatz: number };
   rates: { kvGesamt: number; kvZusatz: number; pvArbeitnehmer: number; rv: number; av: number };
   /** Verwendeter Lohnsteuer-PAP (Nachweis, welche amtliche Fassung gerechnet hat). */
-  pap?: { name: string; stand: string | null; source: string; sha256: string };
+  pap?: { name: string; stand: string | null; source: string; sha256: string; transition?: { papYear: number; reference: string } };
   warnings: PayrollWarning[];
 }
 
@@ -170,6 +170,8 @@ export interface CalcOptions {
   pap?: ResolvedPap | null;
   /** Vorläufige Rechenwerte des Jahres vom Plattformbetreiber bestätigt. */
   provisionalConfirmed?: boolean;
+  /** Übergangsregelung: Lohnsteuer nach dem PAP eines Vorjahres. */
+  papTransition?: { papYear: number; reference: string } | null;
 }
 
 // ─── Hilfen ───────────────────────────────────────────────────────────────────
@@ -474,6 +476,11 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
         ALV: 0,
       };
       const r = runKnown(pap.program, inputs);
+      if (opts.papTransition) {
+        warn('info', 'pap_transition',
+          `Lohnsteuer übergangsweise nach dem Programmablaufplan ${opts.papTransition.papYear} (${opts.papTransition.reference}). ` +
+          `Sobald der PAP ${year} vorliegt, ist die Lohnsteuer nach § 41c EStG zu korrigieren.`);
+      }
       an.lohnsteuer = round2(fromCents(Math.round(r.LSTLZZ)) * divisor);
       an.soli = round2(fromCents(Math.round(r.SOLZLZZ)) * divisor);
       const bk = fromCents(Math.round(r.BK)) * divisor;
@@ -553,7 +560,10 @@ export function calculatePayslip(input: PayslipInput, opts: CalcOptions = {}): P
     arbeitgeber: { ...ag, total: agTotal, gesamtkosten: round2(gesamtbrutto + agTotal + pkvZuschuss) },
     steuer: { klasse: taxClass, kinderfreibetraege: e.kinderfreibetraege || 0, konfession: e.konfession || null, kirchensteuerSatz: kirchenpflichtig ? kistSatz : 0 },
     rates: { kvGesamt, kvZusatz, pvArbeitnehmer: pvAnSatz, rv: P.rv / 2, av: P.av / 2 },
-    pap: { name: pap.program.name, stand: pap.stand, source: pap.source, sha256: pap.sha256 },
+    pap: {
+      name: pap.program.name, stand: pap.stand, source: pap.source, sha256: pap.sha256,
+      ...(opts.papTransition ? { transition: { papYear: opts.papTransition.papYear, reference: opts.papTransition.reference } } : {}),
+    },
     warnings,
   };
 }

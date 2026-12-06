@@ -16,8 +16,18 @@ import {
   type PapSource, type PapVerification, type ResolvedPap,
 } from './pap/registry';
 
+/** Übergangsregelung: Lohnsteuer nach dem PAP eines Vorjahres. */
+export interface PapTransition { papYear: number; reference: string; by: string; at: string }
+
+/** PAP, nach dem die Lohnsteuer eines Jahres gerechnet wird. */
+export interface TaxPap { pap: ResolvedPap; transition: PapTransition | null }
+
 export interface PayrollYearStatus {
   year: number;
+  /** Lohnsteuer übergangsweise nach dem PAP eines Vorjahres (solange der eigene fehlt) */
+  transition: PapTransition | null;
+  /** Übergangsregelung hinterlegt (auch wenn der eigene PAP inzwischen vorliegt) */
+  transitionConfigured: PapTransition | null;
   hasParams: boolean;
   /** Minijob-Grenze des Jahres (Anzeige) */
   minijobGrenze: number | null;
@@ -40,10 +50,30 @@ function paramsHash(year: number): string | null {
   }
 }
 
-export async function payrollYearStatus(year: number, db: Db = systemSql, resolved?: ResolvedPap | null): Promise<PayrollYearStatus> {
+async function loadTransition(year: number, db: Db): Promise<PapTransition | null> {
+  const [t] = await db`SELECT pap_year, reference, enabled_by, enabled_at FROM payroll_pap_transitions WHERE year = ${year}`;
+  return t ? { papYear: Number(t.pap_year), reference: t.reference as string, by: t.enabled_by as string, at: new Date(t.enabled_at).toISOString() } : null;
+}
+
+/**
+ * PAP für die Lohnsteuer eines Jahres: der eigene, sobald er vorliegt –
+ * sonst, wenn freigeschaltet, der des Vorjahres (Übergangsregelung).
+ */
+export async function resolveTaxPap(year: number, db: Db = systemSql): Promise<TaxPap | null> {
+  const own = await resolvePap(year, db);
+  if (own) return { pap: own, transition: null };
+  const t = await loadTransition(year, db);
+  if (!t) return null;
+  const pap = await resolvePap(t.papYear, db);
+  return pap ? { pap, transition: t } : null;
+}
+
+export async function payrollYearStatus(year: number, db: Db = systemSql, resolved?: TaxPap | null): Promise<PayrollYearStatus> {
   const hash = paramsHash(year);
   const params = hash ? payrollParams(year) : null;
-  const pap = resolved === undefined ? await resolvePap(year, db) : resolved;
+  const tax = resolved === undefined ? await resolveTaxPap(year, db) : resolved;
+  const pap = tax?.pap ?? null;
+  const transitionConfigured = await loadTransition(year, db);
   const [conf] = await db`SELECT params_hash, confirmed_by, confirmed_at FROM payroll_year_confirmations WHERE year = ${year}`;
   // Eine Freigabe gilt nur für genau die bestätigten Werte.
   const confirmed = conf && conf.params_hash === hash
@@ -52,11 +82,13 @@ export async function payrollYearStatus(year: number, db: Db = systemSql, resolv
   const provisional = Object.entries(params?.provisional ?? {}).map(([field, note]) => ({ field, note }));
   const missing: string[] = [];
   if (!params) missing.push(`Sozialversicherungs-Rechenwerte ${year}`);
-  if (!pap) missing.push(`Lohnsteuer-Programmablaufplan ${year} des BMF`);
+  if (!pap) missing.push(`Lohnsteuer-Programmablaufplan ${year} des BMF (oder Übergangsregelung)`);
   if (provisional.length && !confirmed) missing.push(...provisional.map(p => `Bestätigung: ${p.note}`));
   const ready = !!params && !!pap;
   return {
     year,
+    transition: tax?.transition ?? null,
+    transitionConfigured,
     hasParams: !!params,
     minijobGrenze: params?.minijobGrenze ?? null,
     provisional,
@@ -68,10 +100,10 @@ export async function payrollYearStatus(year: number, db: Db = systemSql, resolv
   };
 }
 
-/** Für die Abrechnung: PAP des Jahres oder ein verständlicher Fehler. */
-export async function requirePap(year: number, db: Db = systemSql): Promise<ResolvedPap> {
+/** Für die Abrechnung: PAP des Jahres (oder Übergangsregelung) oder ein verständlicher Fehler. */
+export async function requirePap(year: number, db: Db = systemSql): Promise<TaxPap> {
   payrollParams(year); // wirft, wenn SV-Werte fehlen
-  const pap = await resolvePap(year, db);
+  const pap = await resolveTaxPap(year, db);
   if (!pap) {
     throw new PayrollYearUnsupportedError(
       year,
@@ -114,6 +146,24 @@ export async function confirmPayrollYear(year: number, by: string): Promise<void
     VALUES (${year}, ${hash}, ${by})
     ON CONFLICT (year) DO UPDATE SET params_hash = EXCLUDED.params_hash, confirmed_by = EXCLUDED.confirmed_by, confirmed_at = NOW()
   `;
+}
+
+/** Übergangsregelung für ein Jahr freischalten (Plattformbetreiber). */
+export async function setPapTransition(year: number, papYear: number, reference: string, by: string): Promise<void> {
+  const ref = reference.trim();
+  if (ref.length < 5 || ref.length > 300) throw new PapImportError('Bitte die Fundstelle angeben (z. B. BMF-Schreiben vom …).');
+  if (!(papYear < year)) throw new PapImportError('Übergangsweise nur der PAP eines Vorjahres.');
+  if (!(await resolvePap(papYear))) throw new PapImportError(`Für ${papYear} liegt kein PAP vor.`, 404);
+  await systemSql`
+    INSERT INTO payroll_pap_transitions (year, pap_year, reference, enabled_by)
+    VALUES (${year}, ${papYear}, ${ref}, ${by})
+    ON CONFLICT (year) DO UPDATE SET pap_year = EXCLUDED.pap_year, reference = EXCLUDED.reference,
+      enabled_by = EXCLUDED.enabled_by, enabled_at = NOW()
+  `;
+}
+
+export async function clearPapTransition(year: number): Promise<void> {
+  await systemSql`DELETE FROM payroll_pap_transitions WHERE year = ${year}`;
 }
 
 export async function revokePayrollYear(year: number): Promise<void> {

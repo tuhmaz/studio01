@@ -229,8 +229,8 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
   const minutes = await loadWorkedMinutes(db, companyId, window.from, window.to);
   const plans = await loadHourPlans(db, companyId, year, month);
   // Amtlicher PAP des Jahres (mitgeliefert oder nachgeladen) und Freigabestand der Werte.
-  const pap = await requirePap(year, db);
-  const status = await payrollYearStatus(year, db, pap);
+  const tax = await requirePap(year, db);
+  const status = await payrollYearStatus(year, db, tax);
   const out: ComputedPayslip[] = [];
   for (const u of users) {
     const plan = plans.get(String(u.id));
@@ -243,7 +243,7 @@ export async function computeMonth(db: Db, companyId: string, year: number, mont
       zeitkontoBefore: await zeitkontoBefore(db, companyId, u, year, month),
       plannedPaidMinutes: plan?.minutes ?? null,
       plannedCashMinutes: plan?.cashMinutes ?? null,
-    }, { pap, provisionalConfirmed: !!status.confirmed });
+    }, { pap: tax.pap, papTransition: tax.transition, provisionalConfirmed: !!status.confirmed });
     if (!calc) continue;
     out.push({ employee, snapshot: { calc, employee, company, workWindow: window } });
   }

@@ -57,6 +57,7 @@ beforeEach(async () => {
   fx = await seed();
   await sql`DELETE FROM tax_programs`;
   await sql`DELETE FROM payroll_year_confirmations`;
+  await sql`DELETE FROM payroll_pap_transitions`;
   mailOutbox.length = 0;
   process.env.PLATFORM_ADMIN_EMAILS = 'betreiber@plattform.test';
 });
@@ -213,5 +214,90 @@ describe('Abrechnung 2027', () => {
     const s = await payrollYearStatus(2027);
     expect(s.confirmed).toBeNull();
     expect(s.finalizable).toBe(false);
+  });
+});
+
+describe('Übergangsregelung: Lohnsteuer 2027 nach PAP 2026', () => {
+  const jan = { year: 2027, month: 1 };
+  async function vollzeit() {
+    await sql`
+      UPDATE users SET contract_type = 'VOLLZEIT', pay_type = 'MONTHLY', monthly_salary = 3000, contract_start = '2024-01-01',
+                       steuer_id = '86095742719', sv_nr = '65180539W001', krankenkasse = 'AOK Sachsen-Anhalt', kv_zusatz_rate = 2.9,
+                       iban = 'DE89370400440532013000', birth_date = '1985-03-01', pv_kinder = 1,
+                       street = 'Weg 1', postal_code = '39104', city = 'Magdeburg'
+       WHERE id = ${fx.a.worker2.id}
+    `;
+  }
+
+  it('freischalten → Januar rechen- und abschließbar; mit PAP 2027 werden die Monate zur Korrektur angeboten', async () => {
+    await vollzeit();
+    const op = await operatorToken();
+    const admin = await tokenFor(fx.a, 'ADMIN');
+
+    // nur der Betreiber, nur mit Fundstelle
+    const noRef = await platformPost(op, { action: 'transition', year: 2027, papYear: 2026, reference: '' });
+    expect(noRef.status).toBe(400);
+    const notOp = await platformPost(admin, { action: 'transition', year: 2027, papYear: 2026, reference: 'BMF-Schreiben vom 04.12.2026' });
+    expect(notOp.status).toBe(404);
+    const ok = await platformPost(op, { action: 'transition', year: 2027, papYear: 2026, reference: 'BMF-Schreiben vom 04.12.2026' });
+    expect(ok.status).toBe(200);
+
+    const s = await payrollYearStatus(2027);
+    expect(s).toMatchObject({ ready: true, transition: { papYear: 2026 } });
+    expect(s.missing.join(' ')).not.toMatch(/Programmablaufplan/);
+
+    // Rechnen: Lohnsteuer wie mit PAP 2026, vermerkt
+    const calc = await call(payroll, '/api/payroll', admin, { action: 'calculate', ...jan, employeeIds: [fx.a.worker2.id] });
+    expect(calc.status).toBe(200);
+    const [row] = await sql`SELECT id, data FROM payslips WHERE id = ${calc.json.data[0].id}`;
+    expect(row.data.calc.pap.transition).toEqual({ papYear: 2026, reference: 'BMF-Schreiben vom 04.12.2026' });
+    expect(row.data.calc.pap.sha256).toBe(BUNDLED_PAPS[2026].sha256);
+    expect(row.data.calc.warnings.map((w: { code: string }) => w.code)).toContain('pap_transition');
+    expect(row.data.calc.abzuege.lohnsteuer).toBeGreaterThan(0);
+
+    // Abschluss: vorläufige SV-Werte 2027 müssen bestätigt sein – dann geht es
+    expect((await platformPost(op, { action: 'confirm', year: 2027 })).status).toBe(200);
+    await call(payroll, '/api/payroll', admin, { action: 'calculate', ...jan, employeeIds: [fx.a.worker2.id] });
+    const [draft] = await sql`SELECT id FROM payslips WHERE employee_id = ${fx.a.worker2.id} AND year = 2027 AND status = 'DRAFT'`;
+    const fin = await call(payroll, '/api/payroll', admin, { action: 'finalize', ids: [draft.id] });
+    expect(fin.json.data.blocked).toEqual([]);
+
+    // solange kein PAP 2027: nichts zu korrigieren
+    let ov = await call(payroll, '/api/payroll', admin, { action: 'overview', ...jan });
+    expect(ov.json.data.yearStatus.transition).toMatchObject({ papYear: 2026 });
+    expect(ov.json.data.transitionCorrections).toEqual([]);
+    expect((await call(payroll, '/api/payroll', admin, { action: 'correct_transition', ...jan })).status).toBe(409);
+
+    // PAP 2027 erscheint → gilt automatisch; abgeschlossene Monate werden zur Korrektur angeboten
+    await importPap(pap2027(), { source: 'upload', by: 'test', activate: true });
+    ov = await call(payroll, '/api/payroll', admin, { action: 'overview', ...jan });
+    expect(ov.json.data.yearStatus.transition).toBeNull();
+    expect(ov.json.data.transitionCorrections).toEqual([expect.objectContaining({ month: 1, papYear: 2026 })]);
+
+    const corr = await call(payroll, '/api/payroll', admin, { action: 'correct_transition', ...jan });
+    expect(corr.status).toBe(200);
+    expect(corr.json.data).toHaveLength(1);
+    const [c] = await sql`SELECT data, version FROM payslips WHERE id = ${corr.json.data[0].id}`;
+    expect(c.version).toBe(2);
+    expect(c.data.calc.pap.transition).toBeUndefined();
+    expect(c.data.calc.pap.name).toBe('Lohnsteuer2027');
+    // laufende Korrektur → nicht mehr angeboten
+    ov = await call(payroll, '/api/payroll', admin, { action: 'overview', ...jan });
+    expect(ov.json.data.transitionCorrections).toEqual([]);
+
+    // Betreiber sieht: Regelung hinterlegt, aber beendet
+    const s2 = await payrollYearStatus(2027);
+    expect(s2.transition).toBeNull();
+    expect(s2.transitionConfigured).toMatchObject({ papYear: 2026 });
+  });
+
+  it('aufheben → 2027 wieder nicht rechenbar', async () => {
+    const op = await operatorToken();
+    await platformPost(op, { action: 'transition', year: 2027, papYear: 2026, reference: 'BMF-Schreiben vom 04.12.2026' });
+    expect((await payrollYearStatus(2027)).ready).toBe(true);
+    expect((await platformPost(op, { action: 'transition_clear', year: 2027 })).status).toBe(200);
+    expect((await payrollYearStatus(2027)).ready).toBe(false);
+    const bad = await platformPost(op, { action: 'transition', year: 2027, papYear: 2027, reference: 'BMF-Schreiben' });
+    expect(bad.status).toBe(400);
   });
 });

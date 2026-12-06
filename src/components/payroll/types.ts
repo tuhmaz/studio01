@@ -45,12 +45,15 @@ export interface Overview {
   unsupported: string | null;
   supportedYears: number[];
   legacyCount: number;
+  /** Nach Übergangsregelung abgeschlossen, jetzt nach § 41c EStG zu korrigieren */
+  transitionCorrections?: { id: string; month: number; name: string; papYear: number }[];
   yearStatus?: {
     year: number;
     minijobGrenze: number | null;
     provisional: { field: string; note: string }[];
     confirmed: { by: string; at: string } | null;
     pap: { source: 'bundled' | 'bmf' | 'upload'; stand: string | null } | null;
+    transition: { papYear: number; reference: string; by: string; at: string } | null;
     ready: boolean;
     finalizable: boolean;
     missing: string[];
