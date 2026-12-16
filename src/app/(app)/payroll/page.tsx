@@ -25,6 +25,7 @@ import { buildPayslipPdf, type PayslipPdf } from '@/lib/payroll/payslip-pdf';
 import { buildQuittungPdf } from '@/lib/payroll/quittung-pdf';
 import { PayslipDetailDialog } from '@/components/payroll/PayslipDetailDialog';
 import { ContributionSummary } from '@/components/payroll/ContributionSummary';
+import { HoursCheckCard } from '@/components/payroll/HoursCheckCard';
 import { ZeitkontenCard } from '@/components/payroll/ZeitkontenCard';
 import {
   CONTRACT_LABEL, MONTHS, api, current, dmy, eur, fmtHours,
@@ -441,6 +442,8 @@ export default function PayrollPage() {
           </>)}
         </Card>
 
+        {data && <HoursCheckCard year={year} month={month} canManage={canManage} onChanged={load} refresh={data} />}
+
         {data && !data.unsupported && (
           <ZeitkontenCard year={year} month={month} canManage={canManage} onChanged={load} refresh={data} />
         )}
@@ -476,7 +479,7 @@ export default function PayrollPage() {
                     <TableHeader><TableRow>
                       <TableHead>Zeitraum</TableHead><TableHead>Mitarbeiter</TableHead>
                       <TableHead className="text-right">Minijob</TableHead><TableHead className="text-right">Bar</TableHead>
-                      <TableHead className="text-right">Übertrag</TableHead><TableHead>Status</TableHead>
+                      <TableHead className="text-right">Übertrag damals</TableHead><TableHead className="text-right">Übertrag neu berechnet</TableHead><TableHead>Status</TableHead>
                     </TableRow></TableHeader>
                     <TableBody>
                       {legacy.map(r => (
@@ -486,6 +489,9 @@ export default function PayrollPage() {
                           <TableCell className="text-right tabular-nums">{eur(Number(r.minijob_amount))}</TableCell>
                           <TableCell className="text-right tabular-nums">{eur(Number(r.cash_amount))}</TableCell>
                           <TableCell className="text-right tabular-nums">{fmtHours(Number(r.rollover_minutes))}</TableCell>
+                          <TableCell className={`text-right tabular-nums font-bold ${r.correct_rollover_minutes != null && Number(r.correct_rollover_minutes) !== Number(r.rollover_minutes) ? 'text-amber-700' : ''}`}>
+                            {r.correct_rollover_minutes == null ? '—' : fmtHours(Number(r.correct_rollover_minutes))}
+                          </TableCell>
                           <TableCell>{r.status === 'SETTLED' ? 'abgerechnet' : 'Entwurf'}</TableCell>
                         </TableRow>
                       ))}
@@ -493,7 +499,7 @@ export default function PayrollPage() {
                   </Table>
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">Nur zur Ansicht. Der letzte Übertrag wurde als Anfangsbestand ins Arbeitszeitkonto übernommen.</p>
+              <p className="text-xs text-muted-foreground">Nur zur Ansicht. „Übertrag damals“ ist der Stand am Tag der Abrechnung; er wurde als Anfangsbestand ins Arbeitszeitkonto übernommen. „Neu berechnet“ rechnet mit der heutigen Zeiterfassung – Unterschiede lassen sich oben unter „Stundenprüfung“ übernehmen.</p>
             </CardContent>
           </Card>
         )}

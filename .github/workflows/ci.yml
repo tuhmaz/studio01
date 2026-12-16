@@ -20,7 +20,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # Offizielles Image über den Amazon-Spiegel: Docker Hub lehnt anonyme Abrufe oft ab (429).
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
         ports:

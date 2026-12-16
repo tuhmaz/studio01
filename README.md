@@ -239,6 +239,15 @@ Setup:
   gerechnet hat. Ein Entwurf, der mit einer inzwischen ersetzten Fassung
   gerechnet wurde, muss vor dem Abschluss neu berechnet werden.
 
+## Stundenprüfung (Lohnabrechnung)
+
+Abrechnungen halten die Stunden vom Tag der Abrechnung fest. Die Stundenprüfung
+(`src/lib/payroll/hours-check.ts`) rechnet Archiv und abgeschlossene Monate mit
+Arbeitszeitkonto aus der heutigen Zeiterfassung neu und zeigt Abweichungen mit
+Grund. „Ins Arbeitszeitkonto buchen“ legt eine Korrekturbuchung an; was erledigt
+ist, steht je Zeitraum in `hours_check_items` (Migration 0025), damit nichts
+doppelt gebucht wird. Abgeschlossene Abrechnungen bleiben unverändert.
+
 ## Leistungsnachweis
 
 Each site's services (Objekte → *Leistungen & Monate*, with the standard
