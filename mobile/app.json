@@ -3,7 +3,7 @@
     "name": "Hausmeister Pro",
     "slug": "hausmeister-mobile",
     "owner": "hausmeister-servies",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "hausmeister",
@@ -19,7 +19,7 @@
         "backgroundColor": "#0f2850"
       },
       "package": "com.tuhmaz.hausmeister",
-      "versionCode": 2,
+      "versionCode": 3,
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
@@ -84,7 +84,7 @@
         "projectId": "baa809c7-750b-4ec0-ac1f-3ea5bd881cbf"
       }
     },
-    "runtimeVersion": "1.1.0",
+    "runtimeVersion": "1.2.0",
     "updates": {
       "url": "https://u.expo.dev/baa809c7-750b-4ec0-ac1f-3ea5bd881cbf"
     }
