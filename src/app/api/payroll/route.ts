@@ -18,6 +18,9 @@
  *                   Auszahlung (Stunden) und Zahlungsart für den Monat festlegen / zurücksetzen
  *  zeitkonto_adjust { employeeId, year, month, minutes, reason }  Korrekturbuchung
  *  zeitkonto_enable { employeeId, enabled, year?, month? }  Arbeitszeitkonto für Stundenlöhner ein/aus
+ *  hours_check      {}                                            abgerechnete Stunden gegen die Zeiterfassung prüfen
+ *  hours_check_book { employeeId, year, month, items: [{ periodStart, minutes }], mode: 'book' | 'done' }
+ *                   Abweichungen als Korrektur buchen oder nur als erledigt markieren
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenant, type Db } from '@/lib/db';
@@ -27,6 +30,7 @@ import { writeAuditLog } from '@/lib/audit';
 import { assertWritable, BillingError } from '@/lib/billing/entitlement';
 import { PayrollYearUnsupportedError, paramYears } from '@/lib/payroll/params';
 import { payrollYearStatus } from '@/lib/payroll/years';
+import { bookingReason, checkHours } from '@/lib/payroll/hours-check';
 import { monthsUntilDue, zeitkontoLedger } from '@/lib/payroll/zeitkonto';
 import { payoutMethod, payoutSplit } from '@/lib/payroll/engine';
 import {
@@ -452,6 +456,76 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ data: { id: row.id, balanceBefore: before, balanceAfter: before + minutes } });
         }
 
+        case 'hours_check': {
+          if (!canView) return err('Keine Berechtigung', 403);
+          const { employees } = await checkHours(db, companyId);
+          return NextResponse.json({ data: { employees } });
+        }
+
+        case 'hours_check_book': {
+          if (!hasPermission(session, 'payroll.manage')) return err('Keine Berechtigung', 403);
+          await assertWritable(companyId, db);
+          const requested = period(body);
+          await ensureEmployee(db, companyId, body.employeeId);
+          const book = body.mode === 'book';
+          if (!book && body.mode !== 'done') return err('Ungültiger Modus');
+          if (!Array.isArray(body.items) || !body.items.length) return err('Bitte mindestens einen Zeitraum auswählen.');
+          // Zeile sperren: zwei gleichzeitige Buchungen dürfen nicht beide durchgehen.
+          const [user] = await db`SELECT * FROM users WHERE company_id = ${companyId} AND id::text = ${body.employeeId} FOR UPDATE`;
+          const open = (await checkHours(db, companyId, body.employeeId)).employees[0]?.items ?? [];
+          const wanted = new Map<string, number>(body.items.map((i: any) => [String(i?.periodStart), Number(i?.minutes)]));
+          const chosen = open.filter(i => wanted.get(i.periodStart) === i.open);
+          // Nur buchen, was die Person auf dem Bildschirm gesehen hat.
+          if (chosen.length !== wanted.size) return err('Die Stunden haben sich inzwischen geändert. Bitte neu prüfen.', 409);
+          const minutes = chosen.reduce((sum, i) => sum + i.open, 0);
+
+          let adjustmentId: string | null = null;
+          let target = requested;
+          let balanceAfter: number | null = null;
+          if (book && minutes !== 0) {
+            if (user.pay_type === 'MONTHLY' || (user.contract_type !== 'MINIJOB' && !user.zeitkonto_enabled)) {
+              return err('Für diese Person wird kein Arbeitszeitkonto geführt.', 409);
+            }
+            if (Math.abs(minutes) > 744 * 60) return err('Die Summe ist zu groß für eine Buchung. Bitte Zeiträume einzeln buchen.');
+            // Abgeschlossene Monate bleiben unverändert: frühestens im Monat danach buchen.
+            const [lastFinal] = await db`
+              SELECT year, month FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+                 AND status = 'FINAL' ORDER BY year DESC, month DESC LIMIT 1
+            `;
+            if (lastFinal) {
+              const next = Number(lastFinal.year) * 12 + Number(lastFinal.month); // Index des Folgemonats
+              if (requested.year * 12 + requested.month - 1 < next) target = { year: Math.floor(next / 12), month: (next % 12) + 1 };
+            }
+            const before = await zeitkontoBefore(db, companyId, user, target.year, target.month);
+            if (before + minutes < 0) return err('Das Konto stünde danach im Minus – Minusstunden sind nicht vorgesehen.');
+            const [row] = await db`
+              INSERT INTO zeitkonto_adjustments (company_id, employee_id, year, month, minutes, reason, created_by)
+              VALUES (${companyId}, ${body.employeeId}, ${target.year}, ${target.month}, ${minutes}, ${bookingReason(chosen)}, ${session.userId})
+              RETURNING id
+            `;
+            adjustmentId = row.id as string;
+            balanceAfter = before + minutes;
+          }
+          for (const i of chosen) {
+            await db`
+              INSERT INTO hours_check_items (company_id, employee_id, period_start, minutes, adjustment_id, created_by)
+              VALUES (${companyId}, ${body.employeeId}, ${i.periodStart}, ${i.open}, ${adjustmentId}, ${session.userId})
+            `;
+          }
+          // Offenen Entwurf des Monats neu rechnen, damit der Kontostand stimmt.
+          if (adjustmentId) {
+            const [draft] = await db`
+              SELECT 1 FROM payslips WHERE company_id = ${companyId} AND employee_id::text = ${body.employeeId}
+                 AND year = ${target.year} AND month = ${target.month} AND status = 'DRAFT'
+            `;
+            if (draft) await calculateDrafts(db, companyId, session.userId, target.year, target.month, [body.employeeId]);
+          }
+          await audit(book ? 'payroll.hours_check_book' : 'payroll.hours_check_done', adjustmentId ?? String(body.employeeId), {
+            employeeId: body.employeeId, ...target, minutes, items: chosen.map(i => ({ periodStart: i.periodStart, minutes: i.open })),
+          });
+          return NextResponse.json({ data: { minutes, ...target, balanceAfter } });
+        }
+
         case 'legacy': {
           if (!canView) return err('Keine Berechtigung', 403);
           const rows = await db`
@@ -462,7 +536,8 @@ export async function POST(req: NextRequest) {
              ORDER BY ps.period_start DESC, u.name
              LIMIT 500
           `;
-          return NextResponse.json({ data: rows });
+          const { archive } = await checkHours(db, companyId, typeof body.employeeId === 'string' ? body.employeeId : undefined);
+          return NextResponse.json({ data: rows.map(r => ({ ...r, correct_rollover_minutes: archive[r.id] ?? null })) });
         }
 
         default:
