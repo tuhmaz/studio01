@@ -81,10 +81,10 @@ const RED: RGB = [160, 30, 30];
 
 const W = 210;
 const H = 297;
-const M = 14;
+const M = 8;
 const CW = W - 2 * M;
-const HEADER_BOTTOM = 30;
-const FOOTER_TOP = H - 12;
+const HEADER_BOTTOM = 28;
+const FOOTER_TOP = H - 10;
 
 // ─── Hilfen ──────────────────────────────────────────────────────────────────
 
@@ -273,21 +273,22 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     rowPageBreak: 'avoid',
     theme: 'grid',
     styles: {
-      font, fontSize: 8.5, cellPadding: { top: 1.6, bottom: 1.6, left: 1.8, right: 1.8 },
+      font, fontSize: 8.5, cellPadding: { top: 1, bottom: 1, left: 1.5, right: 1.5 },
       textColor: INK, lineColor: LINE, lineWidth: 0.15, valign: 'middle', overflow: 'linebreak',
     },
-    headStyles: { font, fillColor: HEAD_BG, textColor: PRIMARY, fontStyle: 'bold', fontSize: 8, halign: 'center', overflow: 'visible', cellPadding: { top: 2, bottom: 2, left: 1, right: 1 } },
+    headStyles: { font, fillColor: HEAD_BG, textColor: PRIMARY, fontStyle: 'bold', fontSize: 8, halign: 'center', overflow: 'visible', cellPadding: { top: 1.6, bottom: 1.6, left: 1, right: 1 } },
     footStyles: { font, fillColor: HEAD_BG, textColor: INK, fontStyle: 'bold', fontSize: 9, halign: 'right' },
     alternateRowStyles: { fillColor: ZEBRA },
     columnStyles: {
-      0: { cellWidth: 19, halign: 'left' },
-      1: { cellWidth: 52 },
-      2: { cellWidth: 35, fontSize: 7.8, textColor: [55, 65, 85] },
-      3: { cellWidth: 14.5, halign: 'center' },
-      4: { cellWidth: 13.5, halign: 'center' },
-      5: { cellWidth: 15, halign: 'right' },
-      6: { cellWidth: 14.5, halign: 'right' },
-      7: { cellWidth: 18.5, halign: 'right' },
+      // Summe = CW (194 mm): breite Adress-/Tätigkeitsspalten → weniger Umbrüche.
+      0: { cellWidth: 17, halign: 'left' },
+      1: { cellWidth: 64 },
+      2: { cellWidth: 46.5, fontSize: 7.8, textColor: [55, 65, 85] },
+      3: { cellWidth: 12.5, halign: 'center' },
+      4: { cellWidth: 12.5, halign: 'center' },
+      5: { cellWidth: 13, halign: 'right' },
+      6: { cellWidth: 13, halign: 'right' },
+      7: { cellWidth: 15.5, halign: 'right' },
     },
     didParseCell: data => {
       if (data.section === 'body' && weekendRows.has(data.row.index)) data.cell.styles.fillColor = WEEKEND;
@@ -298,12 +299,12 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
   });
 
   // ── Zusammenfassung + Bestätigung (letzte Seite) ───────────────────────────
-  y = (doc as any).lastAutoTable.finalY + 6;
-  const blockH = 66;
+  y = (doc as any).lastAutoTable.finalY + 4;
+  const blockH = 44;
   if (y + blockH > FOOTER_TOP - 2) {
     doc.addPage();
     drawHeader();
-    y = HEADER_BOTTOM + 4;
+    y = HEADER_BOTTOM + 2;
   }
 
   const summary: [string, string][] = [
@@ -318,7 +319,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     head: [[{ content: 'Zusammenfassung', colSpan: 2 }]],
     body: summary,
     theme: 'plain',
-    styles: { font, fontSize: 9, cellPadding: 1.2, textColor: INK },
+    styles: { font, fontSize: 9, cellPadding: 0.9, textColor: INK },
     headStyles: { font, fontStyle: 'bold', textColor: PRIMARY, fontSize: 9.5 },
     columnStyles: { 0: { textColor: MUTED }, 1: { halign: 'right', fontStyle: 'bold' } },
     didParseCell: data => {
@@ -337,12 +338,12 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
   // Unterschriftszeile immer unterhalb der Zusammenfassung (die Unterschrift
   // steht darüber und darf die Summen nicht überdecken).
   const summaryEnd = (doc as any).lastAutoTable.finalY as number;
-  const sigY = Math.max(y + 32, summaryEnd + 18);
+  const sigY = Math.max(y + 26, summaryEnd + 15);
   doc.setDrawColor(...INK).setLineWidth(0.2);
   const cols = [
-    { x: M, w: 50, label: 'Ort, Datum' },
-    { x: M + 58, w: 58, label: 'Unterschrift Mitarbeiter/in' },
-    { x: M + 124, w: CW - 124, label: 'Unterschrift Arbeitgeber' },
+    { x: M, w: 54, label: 'Ort, Datum' },
+    { x: M + 62, w: 62, label: 'Unterschrift Mitarbeiter/in' },
+    { x: M + 132, w: CW - 132, label: 'Unterschrift Arbeitgeber' },
   ];
   cols.forEach(c => {
     doc.line(c.x, sigY, c.x + c.w, sigY);
