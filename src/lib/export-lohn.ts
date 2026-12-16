@@ -78,6 +78,7 @@ const ZEBRA: RGB = [247, 249, 252];
 const WEEKEND: RGB = [238, 240, 244];
 const LINE: RGB = [190, 198, 210];
 const RED: RGB = [160, 30, 30];
+const DASH = '—';
 
 const W = 210;
 const H = 297;
@@ -220,18 +221,21 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     ['Tätigkeit', t(worker.statusTaetigkeit) || '—'],
     ['Arbeitstage', String(days.length)],
   ];
+  const infoTop = HEADER_BOTTOM + 1;
   autoTable(doc, {
-    startY: HEADER_BOTTOM + 1,
-    margin: { left: M, right: M },
+    startY: infoTop + 1.5,
+    margin: { left: M + 3, right: M + 3 },
     body: [[info[0][0], info[0][1], info[1][0], info[1][1]], [info[2][0], info[2][1], info[3][0], info[3][1]], [info[4][0], info[4][1], info[5][0], info[5][1]]],
     theme: 'plain',
     styles: { font, fontSize: 9, cellPadding: { top: 0.9, bottom: 0.9, left: 0, right: 2 }, textColor: INK },
     columnStyles: {
-      0: { textColor: MUTED, cellWidth: 32 }, 1: { fontStyle: 'bold', cellWidth: CW / 2 - 32 },
+      0: { textColor: MUTED, cellWidth: 32 }, 1: { fontStyle: 'bold', cellWidth: CW / 2 - 35 },
       2: { textColor: MUTED, cellWidth: 36 }, 3: { fontStyle: 'bold' },
     },
   });
-  let y = (doc as any).lastAutoTable.finalY + 1;
+  let y = (doc as any).lastAutoTable.finalY + 1.5;
+  // Stammdaten in einem dezenten Rahmen
+  doc.setDrawColor(...LINE).setLineWidth(0.25).roundedRect(M, infoTop, CW, y - infoTop, 1.5, 1.5, 'S');
   if (isMinijob) {
     doc.setFont(font, 'normal').setFontSize(8).setTextColor(...MUTED);
     doc.text('Aufzeichnung von Beginn, Ende und Dauer der täglichen Arbeitszeit nach § 17 Abs. 1 MiLoG.', M, y + 3);
@@ -242,13 +246,13 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
   const body = days.map(d => {
     const wd = weekday(d.key);
     return [
-      { content: `${WEEKDAYS[wd]}  ${dmy(d.key).slice(0, 6)}`, styles: { fontStyle: (wd === 0 || wd === 6 ? 'bold' : 'normal') as 'bold' | 'normal' } },
-      d.sites.join('\n') || '—',
-      Array.from(d.tasks).join(', ') || '—',
+      { content: `${WEEKDAYS[wd]} ${dmy(d.key).slice(0, 6)}`, styles: { fontStyle: (wd === 0 || wd === 6 ? 'bold' : 'normal') as 'bold' | 'normal' } },
+      d.sites.join('\n') || DASH,
+      Array.from(d.tasks).join(', ') || DASH,
       d.start,
       d.end,
       hhmm(d.work),
-      d.travel ? { content: hhmm(d.travel), styles: { textColor: RED } } : '—',
+      d.travel ? { content: hhmm(d.travel), styles: { textColor: RED } } : DASH,
       { content: hhmm(d.work + d.travel), styles: { fontStyle: 'bold' as const } },
     ];
   });
@@ -258,7 +262,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
 
   const weekendRows = new Set(days.map((d, i) => ([0, 6].includes(weekday(d.key)) ? i : -1)).filter(i => i >= 0));
   autoTable(doc, {
-    startY: y + 2,
+    startY: y + 3,
     margin: { left: M, right: M, top: HEADER_BOTTOM + 2, bottom: H - FOOTER_TOP + 4 },
     head: [['Datum', 'Objekt / Adresse', 'Tätigkeiten', 'Beginn', 'Ende', 'Arbeit', 'Fahrt', 'Vergütet']],
     body,
@@ -273,25 +277,30 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     rowPageBreak: 'avoid',
     theme: 'grid',
     styles: {
-      font, fontSize: 8.5, cellPadding: { top: 1, bottom: 1, left: 1.5, right: 1.5 },
+      font, fontSize: 8.5, cellPadding: { top: 1.1, bottom: 1.1, left: 1.8, right: 1.8 },
       textColor: INK, lineColor: LINE, lineWidth: 0.15, valign: 'middle', overflow: 'linebreak',
     },
-    headStyles: { font, fillColor: HEAD_BG, textColor: PRIMARY, fontStyle: 'bold', fontSize: 8, halign: 'center', overflow: 'visible', cellPadding: { top: 1.6, bottom: 1.6, left: 1, right: 1 } },
-    footStyles: { font, fillColor: HEAD_BG, textColor: INK, fontStyle: 'bold', fontSize: 9, halign: 'right' },
+    headStyles: { font, fillColor: PRIMARY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8, overflow: 'visible', cellPadding: { top: 1.8, bottom: 1.8, left: 1.5, right: 1.5 } },
+    footStyles: { font, fillColor: HEAD_BG, textColor: PRIMARY, fontStyle: 'bold', fontSize: 8.5, halign: 'right', cellPadding: { top: 1.8, bottom: 1.8, left: 1.5, right: 1.8 } },
     alternateRowStyles: { fillColor: ZEBRA },
     columnStyles: {
       // Summe = CW (194 mm): breite Adress-/Tätigkeitsspalten → weniger Umbrüche.
-      0: { cellWidth: 17, halign: 'left' },
-      1: { cellWidth: 64 },
-      2: { cellWidth: 46.5, fontSize: 7.8, textColor: [55, 65, 85] },
-      3: { cellWidth: 12.5, halign: 'center' },
-      4: { cellWidth: 12.5, halign: 'center' },
-      5: { cellWidth: 13, halign: 'right' },
-      6: { cellWidth: 13, halign: 'right' },
-      7: { cellWidth: 15.5, halign: 'right' },
+      0: { cellWidth: 18, halign: 'left' },
+      1: { cellWidth: 61.5 },
+      2: { cellWidth: 50, fontSize: 7.6, textColor: [55, 65, 85] },
+      3: { cellWidth: 12, halign: 'center' },
+      4: { cellWidth: 12, halign: 'center' },
+      5: { cellWidth: 14, halign: 'right' },
+      6: { cellWidth: 12, halign: 'right' },
+      7: { cellWidth: 14.5, halign: 'right' },
     },
     didParseCell: data => {
-      if (data.section === 'body' && weekendRows.has(data.row.index)) data.cell.styles.fillColor = WEEKEND;
+      // Kopfzeile wie die Spalte ausrichten (Text links, Zeiten mittig, Summen rechts)
+      if (data.section === 'head') data.cell.styles.halign = ([3, 4].includes(data.column.index) ? 'center' : data.column.index >= 5 ? 'right' : 'left');
+      if (data.section === 'body') {
+        if (weekendRows.has(data.row.index)) data.cell.styles.fillColor = WEEKEND;
+        if (data.cell.raw === DASH) data.cell.styles.textColor = [150, 158, 170];
+      }
     },
     didDrawPage: data => {
       if (data.pageNumber > 1) drawHeader();
@@ -363,7 +372,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     doc.setPage(p);
     doc.setDrawColor(...LINE).setLineWidth(0.2).line(M, FOOTER_TOP, W - M, FOOTER_TOP);
     doc.setFont(font, 'normal').setFontSize(7.5).setTextColor(...MUTED);
-    doc.text(t(`${company.name} · Arbeitszeitnachweis ${worker.name} · ${monthLabel}`), M, FOOTER_TOP + 4.5, { maxWidth: CW - 40 });
+    doc.text(t([company.name, `Arbeitszeitnachweis ${worker.name}`, monthLabel].filter(Boolean).join(' · ')), M, FOOTER_TOP + 4.5, { maxWidth: CW - 50 });
     doc.text(`Erstellt am ${created} · Seite ${p} von ${pages}`, W - M, FOOTER_TOP + 4.5, { align: 'right' });
   }
 
