@@ -168,7 +168,39 @@ function groupByDay(entries: LohnExportEntry[], from: string, to: string): Day[]
 
 // ─── PDF ─────────────────────────────────────────────────────────────────────
 
+interface Layout {
+  fontSize: number;
+  padY: number;      // Zellenabstand oben/unten in mm
+  site: number;      // Spaltenbreite Objekt/Adresse; site + tasks = 109 mm
+  tasks: number;
+  reserve: number;   // zusätzlich freier Platz unter der Tabelle in mm
+}
+
+const NORMAL: Layout = { fontSize: 8.5, padY: 1, site: 62.5, tasks: 46.5, reserve: 0 };
+/** Vom lesbarsten zum kompaktesten Layout; nie unter 8 pt in den Spalten mit Zeiten. */
+const LAYOUTS: Layout[] = [
+  NORMAL,
+  { ...NORMAL, fontSize: 8, padY: 0.6 },
+  { ...NORMAL, fontSize: 8, padY: 0.6, site: 74, tasks: 35 },
+  { ...NORMAL, fontSize: 8, padY: 0.35, site: 74, tasks: 35 },
+];
+
+/**
+ * Nimmt das erste Layout, das auf eine Seite passt. Gelingt das nicht, bleibt
+ * es beim normalen Layout – dann stehen Summen und Unterschriften nie allein
+ * auf der letzten Seite, sondern immer zusammen mit den letzten Arbeitstagen.
+ */
 export async function buildArbeitszeitnachweis(params: LohnExportParams): Promise<ArbeitszeitPdf> {
+  for (const layout of LAYOUTS) {
+    const r = await render(params, layout);
+    if (r.pages === 1) return r.pdf;
+  }
+  const normal = await render(params, NORMAL);
+  if (!normal.summaryAlone) return normal.pdf;
+  return (await render(params, { ...NORMAL, reserve: 46 })).pdf;
+}
+
+async function render(params: LohnExportParams, layout: Layout): Promise<{ pdf: ArbeitszeitPdf; pages: number; summaryAlone: boolean }> {
   const { worker, month, year, company } = params;
   const { from, to } = period(month, year);
   const days = groupByDay(params.entries, from, to);
@@ -258,7 +290,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
   const weekendRows = new Set(days.map((d, i) => ([0, 6].includes(weekday(d.key)) ? i : -1)).filter(i => i >= 0));
   autoTable(doc, {
     startY: y + 2,
-    margin: { left: M, right: M, top: HEADER_BOTTOM + 2, bottom: H - FOOTER_TOP + 4 },
+    margin: { left: M, right: M, top: HEADER_BOTTOM + 2, bottom: H - FOOTER_TOP + 4 + layout.reserve },
     head: [['Datum', 'Objekt / Adresse', 'Tätigkeiten', 'Beginn', 'Ende', 'Arbeit', 'Fahrt', 'Vergütet']],
     body,
     foot: days.length ? [[
@@ -272,7 +304,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     rowPageBreak: 'avoid',
     theme: 'grid',
     styles: {
-      font, fontSize: 8.5, cellPadding: { top: 1, bottom: 1, left: 1.5, right: 1.5 },
+      font, fontSize: layout.fontSize, cellPadding: { top: layout.padY, bottom: layout.padY, left: 1.5, right: 1.5 },
       textColor: INK, lineColor: LINE, lineWidth: 0.15, valign: 'middle', overflow: 'linebreak',
     },
     headStyles: { font, fillColor: HEAD_BG, textColor: PRIMARY, fontStyle: 'bold', fontSize: 8, halign: 'center', overflow: 'visible', cellPadding: { top: 1.6, bottom: 1.6, left: 1, right: 1 } },
@@ -281,8 +313,8 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     columnStyles: {
       // Summe = CW (194 mm). Datum breit genug für „Mo 23.11.“ in einer Zeile.
       0: { cellWidth: 18.5, halign: 'left' },
-      1: { cellWidth: 62.5 },
-      2: { cellWidth: 46.5, fontSize: 7.8, textColor: [55, 65, 85] },
+      1: { cellWidth: layout.site },
+      2: { cellWidth: layout.tasks, fontSize: 7.8, textColor: [55, 65, 85] },
       3: { cellWidth: 12.5, halign: 'center' },
       4: { cellWidth: 12.5, halign: 'center' },
       5: { cellWidth: 13, halign: 'right' },
@@ -300,7 +332,8 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
   // ── Zusammenfassung + Bestätigung (letzte Seite) ───────────────────────────
   y = (doc as any).lastAutoTable.finalY + 4;
   const blockH = 44;
-  if (y + blockH > FOOTER_TOP - 2) {
+  const summaryAlone = y + blockH > FOOTER_TOP - 2;
+  if (summaryAlone) {
     doc.addPage();
     drawHeader();
     y = HEADER_BOTTOM + 2;
@@ -311,7 +344,7 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
     ['Fahrtabzug (Fernobjekte, max. 1 Std./Tag)', totalTravel ? `${hhmm(totalTravel)} Std.` : '—'],
     ['Vergütete Arbeitszeit', `${hhmm(totalPaid)} Std.`],
   ];
-  if (target) summary.push(['Differenz zur Sollzeit', `${totalPaid - target >= 0 ? '+' : ''}${hhmm(totalPaid - target)} Std.`]);
+  if (target) summary.push([`Differenz zur Sollzeit (${hhmm(target)} Std.)`, `${totalPaid - target >= 0 ? '+' : ''}${hhmm(totalPaid - target)} Std.`]);
   autoTable(doc, {
     startY: y,
     margin: { left: M, right: W / 2 + 4 },
@@ -368,7 +401,11 @@ export async function buildArbeitszeitnachweis(params: LohnExportParams): Promis
 
   doc.setProperties({ title: `Arbeitszeitnachweis ${monthLabel} – ${worker.name}`, subject: 'Arbeitszeitnachweis', author: company.name });
   const safe = worker.name.replace(/[^\p{L}\p{N}-]+/gu, '_').slice(0, 40);
-  return { blob: doc.output('blob'), filename: `Arbeitszeitnachweis_${year}-${pad2(month + 1)}_${safe}.pdf` };
+  return {
+    pdf: { blob: doc.output('blob'), filename: `Arbeitszeitnachweis_${year}-${pad2(month + 1)}_${safe}.pdf` },
+    pages,
+    summaryAlone,
+  };
 }
 
 /** Kompatibel zur Berichtsseite: liefert eine Blob-URL mit Dateinamen. */
