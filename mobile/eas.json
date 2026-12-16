@@ -10,6 +10,17 @@
         "credentialsSource": "local",
         "distribution": "internal"
       },
+      "ios": {
+        "simulator": false,
+        "credentialsSource": "remote",
+        "distribution": "internal"
+      },
+      "channel": "preview"
+    },
+    "simulator": {
+      "ios": {
+        "simulator": true
+      },
       "channel": "preview"
     },
     "production": {
@@ -17,6 +28,10 @@
         "buildType": "app-bundle",
         "credentialsSource": "local",
         "distribution": "internal"
+      },
+      "ios": {
+        "credentialsSource": "remote",
+        "distribution": "store"
       },
       "channel": "production"
     }
