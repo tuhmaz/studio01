@@ -8,6 +8,7 @@
  * über seine eigene, auf die Hausverwaltung beschränkte Medien-Route.
  */
 import type { Db } from '@/lib/db';
+import { loadCatalog } from '@/lib/service-catalog';
 import { checklistCodes, serviceLabel, type SiteService } from '@/lib/services';
 import { berlinToday } from '@/lib/notifications';
 import { periodRange, type LeistungsnachweisReport, type MonthTotals } from '@/lib/leistungsnachweis-types';
@@ -57,6 +58,7 @@ export async function buildLeistungsnachweis(
     : [];
   const checkMap = new Map(checks.map(c => [`${c.job_assignment_id}|${c.service_code}`, c]));
   const services = site.services as Record<string, SiteService> | null;
+  const catalog = (await loadCatalog(db, companyId)).items;
   const { showWorkerNames, mediaUrl } = options;
 
   let planned = 0;
@@ -80,7 +82,7 @@ export async function buildLeistungsnachweis(
         const finished = !!c && c.status !== 'started';
         return {
           code,
-          label: serviceLabel(code, services),
+          label: serviceLabel(code, services, catalog),
           // "started" (nur ein Vorher-Foto) ist noch kein Ergebnis: weiterhin offen.
           status: (c?.status === 'done' || c?.status === 'not_possible' ? c.status : 'open') as 'done' | 'not_possible' | 'open',
           reason: c?.reason ?? null,

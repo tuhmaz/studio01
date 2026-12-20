@@ -24,9 +24,7 @@ import {
   Loader2,
   Hammer,
   Building2,
-  Waves,
-  Leaf,
-  TreePine,
+  
   Lightbulb,
   Zap,
   Info,
@@ -34,26 +32,13 @@ import {
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { WINTER_CATEGORY, serviceLabel } from '@/lib/services';
+import { WINTER_CATEGORY } from '@/lib/services';
+import { useServiceCatalog } from '@/hooks/use-service-catalog';
+import { ServiceIcon, serviceColorClass } from '@/components/services/service-style';
 import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 import { UserRole, JobSite } from '@/lib/types';
 import { GERMAN_MONTHS, normalizeMonth } from '@/ai/flows/parse-excel-plan-shared';
-
-// Hilfsfunktion für lesbare Labels
-const SERVICE_LABELS: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
-  AR_Oeffen: { label: 'Außengehwege', icon: <Building2 className="w-3 h-3" />, color: 'bg-blue-50 text-blue-700 border-blue-200' },
-  AR_Hof: { label: 'Hofbereich', icon: <Building2 className="w-3 h-3" />, color: 'bg-blue-50 text-blue-700 border-blue-200' },
-  Gullis: { label: 'Gullis', icon: <Waves className="w-3 h-3" />, color: 'bg-slate-100 text-slate-800 border-slate-300' },
-  Ablaufrinnen: { label: 'Ablaufrinnen', icon: <Waves className="w-3 h-3" />, color: 'bg-slate-100 text-slate-800 border-slate-300' },
-  AR_Laub: { label: 'Laub AR', icon: <Leaf className="w-3 h-3" />, color: 'bg-yellow-50 text-yellow-700 border-yellow-200' },
-  Rasen_Fl1: { label: 'Rasen Fl. 1', icon: <TreePine className="w-3 h-3" />, color: 'bg-green-50 text-green-700 border-green-200' },
-  Rasen_Fl2: { label: 'Rasen Fl. 2', icon: <TreePine className="w-3 h-3" />, color: 'bg-green-50 text-green-700 border-green-200' },
-  Gittersteine: { label: 'Gittersteine', icon: <TreePine className="w-3 h-3" />, color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  Gartenpflege: { label: 'Gartenpflege', icon: <TreePine className="w-3 h-3" />, color: 'bg-red-50 text-red-700 border-red-200' },
-  Baeume_Pruefen: { label: 'Bäume Prüfen', icon: <TreePine className="w-3 h-3" />, color: 'bg-amber-100 text-amber-900 border-amber-300' },
-  VEG_Laub: { label: 'Laub VEG', icon: <Leaf className="w-3 h-3" />, color: 'bg-yellow-50 text-yellow-700 border-yellow-200' }
-};
 
 type ServiceDetails = {
   isActive?: boolean;
@@ -82,6 +67,7 @@ const isServiceDueInMonth = (details: ServiceDetails | undefined, month: string)
 };
 
 export default function DeploymentPage() {
+  const { item, label } = useServiceCatalog();
   const [mode, setMode] = useState<'regular' | 'sonder'>('regular');
   const [selectedSite, setSelectedSite] = useState('');
   const [selectedWorkers, setSelectedWorkers] = useState<string[]>([]);
@@ -456,9 +442,9 @@ export default function DeploymentPage() {
                           </p>
                           <div className="flex flex-wrap gap-1.5">
                             {dueServices.length > 0 ? dueServices.map(([key, details]) => (
-                                <div key={key} className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[9px] font-black ${SERVICE_LABELS[key]?.color || 'bg-violet-50 text-violet-700 border-violet-200'}`}>
-                                  {SERVICE_LABELS[key]?.icon}
-                                  {SERVICE_LABELS[key]?.label || (details as { label?: string })?.label || serviceLabel(key)}
+                                <div key={key} className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[9px] font-black ${serviceColorClass(item(key)?.color)}`}>
+                                  <ServiceIcon code={key} />
+                                  {label(key, { [key]: details } as never)}
                                 </div>
                               )) : (
                                 <span className="text-[10px] font-bold text-muted-foreground">

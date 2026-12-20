@@ -53,7 +53,8 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
-import { DEFECT_CATEGORY, serviceLabel } from '@/lib/services';
+import { DEFECT_CATEGORY } from '@/lib/services';
+import { useServiceCatalog } from '@/hooks/use-service-catalog';
 import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 import { UserRole, JobSite } from '@/lib/types';
@@ -83,6 +84,7 @@ interface TeamMember {
 const STATUS_LABEL: Record<string, string> = { PENDING: 'Ausstehend', IN_PROGRESS: 'In Bearbeitung', COMPLETED: 'Erledigt' };
 
 export default function SchedulePage() {
+  const { label } = useServiceCatalog();
   const [date, setDate] = useState<Date | undefined>(new Date());
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [workerAssignments, setWorkerAssignments] = useState<TaskAssignment[] | null>(null);
@@ -475,7 +477,7 @@ export default function SchedulePage() {
                                   <div className="flex flex-wrap gap-2 mt-2">
                                     {task.categories?.map((cat: string) => (
                                       <Badge key={cat} variant="secondary" className="text-[8px] py-0.5 px-3 bg-gray-100 border-none font-black text-muted-foreground uppercase">
-                                        {serviceLabel(cat, site?.services as never)}
+                                        {label(cat, site?.services as never)}
                                       </Badge>
                                     ))}
                                   </div>
@@ -525,7 +527,7 @@ export default function SchedulePage() {
                               <div className="flex flex-wrap gap-2">
                                 {task.categories?.map((cat: string) => (
                                   <Badge key={cat} className="bg-white border-primary/20 text-primary font-black text-[9px] px-3 py-1">
-                                    {serviceLabel(cat, site?.services as never)}
+                                    {label(cat, site?.services as never)}
                                   </Badge>
                                 ))}
                               </div>

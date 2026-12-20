@@ -4,7 +4,7 @@
  * (verbindliche Prüfung).
  */
 import { GERMAN_MONTHS } from '@/ai/flows/parse-excel-plan-shared';
-import { SERVICE_CATALOG, customServiceCode, type SiteService } from '@/lib/services';
+import { DEFAULT_ITEMS, newServiceCode, type CatalogItem, type SiteService } from '@/lib/services';
 
 export type ImportType = 'sites' | 'users';
 
@@ -142,17 +142,20 @@ export function parseMonths(value: string | undefined): string[] | null {
 }
 
 /** "Hofbereich, Rasen Fl. 1, Treppenhaus reinigen" → services-Objekt eines Objekts. */
-export function parseServices(value: string | undefined, months: string[]): Record<string, SiteService> {
+export function parseServices(value: string | undefined, months: string[], catalog: readonly CatalogItem[] = DEFAULT_ITEMS): Record<string, SiteService> {
   const services: Record<string, SiteService> = {};
   const byLabel = new Map(
-    Object.entries(SERVICE_CATALOG)
-      .filter(([code]) => code !== 'MAENGEL')
-      .flatMap(([code, entry]) => [[norm(entry.label), code], [norm(code), code], [norm(code.replace(/_/g, ' ')), code]] as const),
+    // Codes zuerst, Namen zuletzt: bei Gleichheit gilt der Name aus dem Katalog der Firma.
+    [
+      ...catalog.flatMap(({ code }) => [[norm(code), code], [norm(code.replace(/_/g, ' ')), code]] as const),
+      ...catalog.map(({ code, label }) => [norm(label), code] as const),
+    ],
   );
+  const taken = new Set(catalog.map(i => i.code));
   for (const raw of String(value ?? '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean)) {
     const code = byLabel.get(norm(raw));
     if (code) services[code] = { isActive: true, frequency: '', months };
-    else services[customServiceCode(raw)] = { isActive: true, frequency: '', months, label: raw.slice(0, 80) };
+    else services[newServiceCode(raw, taken)] = { isActive: true, frequency: '', months, label: raw.slice(0, 80) };
   }
   return services;
 }

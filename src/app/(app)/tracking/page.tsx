@@ -15,11 +15,13 @@ import {
 } from '@/components/ui/alert-dialog';
 import {
   MapPin, Play, Square, Loader2, Ban,
-  CheckCircle2, Hammer, Building2, Waves, Leaf,
-  TreePine, Users, Clock, Send, Edit, Snowflake, AlertTriangle
+  CheckCircle2, Hammer, 
+  Users, Clock, Send, Edit, Snowflake, AlertTriangle
 } from 'lucide-react';
 import { WinterRecordDialog, type RecordSite } from '@/components/winter/WinterRecordDialog';
 import { WINTER_CATEGORY, checklistCodes } from '@/lib/services';
+import { useServiceCatalog } from '@/hooks/use-service-catalog';
+import { ServiceIcon, serviceColorClass } from '@/components/services/service-style';
 import { ChecklistPanel, type ChecklistProgress } from '@/components/tracking/ChecklistPanel';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/db/provider';
@@ -27,22 +29,6 @@ import NotesPanel from '@/components/tracking/NotesPanel';
 import { useQuery } from '@/db/use-query';
 import { UserRole, JobSite, TimeEntry, ServiceDetails } from '@/lib/types';
 import { GERMAN_MONTHS, normalizeMonth } from '@/ai/flows/parse-excel-plan-shared';
-
-// ─── Service Info ─────────────────────────────────────────────────────────────
-
-const SERVICE_INFO: Record<string, { label: string; Icon: React.ElementType; color: string; bg: string }> = {
-  AR_Oeffen:      { label: 'Außengehwege', Icon: Building2,  color: 'text-blue-700',    bg: 'bg-blue-50 border-blue-200' },
-  AR_Hof:         { label: 'Hofbereich',   Icon: Building2,  color: 'text-blue-700',    bg: 'bg-blue-50 border-blue-200' },
-  Gullis:         { label: 'Gullis',       Icon: Waves,      color: 'text-slate-700',   bg: 'bg-slate-100 border-slate-300' },
-  Ablaufrinnen:   { label: 'Ablaufrinnen', Icon: Waves,      color: 'text-slate-700',   bg: 'bg-slate-100 border-slate-300' },
-  AR_Laub:        { label: 'Laub AR',      Icon: Leaf,       color: 'text-yellow-700',  bg: 'bg-yellow-50 border-yellow-200' },
-  Rasen_Fl1:      { label: 'Rasen Fl. 1',  Icon: TreePine,   color: 'text-green-700',   bg: 'bg-green-50 border-green-200' },
-  Rasen_Fl2:      { label: 'Rasen Fl. 2',  Icon: TreePine,   color: 'text-green-700',   bg: 'bg-green-50 border-green-200' },
-  Gittersteine:   { label: 'Gittersteine', Icon: TreePine,   color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' },
-  Gartenpflege:   { label: 'Gartenpflege', Icon: TreePine,   color: 'text-red-700',     bg: 'bg-red-50 border-red-200' },
-  Baeume_Pruefen: { label: 'Bäume prüfen', Icon: TreePine,   color: 'text-amber-900',   bg: 'bg-amber-100 border-amber-300' },
-  VEG_Laub:       { label: 'Laub VEG',     Icon: Leaf,       color: 'text-yellow-700',  bg: 'bg-yellow-50 border-yellow-200' },
-};
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -140,6 +126,7 @@ function isRemoteSite(site?: JobSite | null) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function TrackingPage() {
+  const { item, label } = useServiceCatalog();
   const [currentTime, setCurrentTime] = useState(new Date());
   const [isProcessing, setIsProcessing] = useState(false);
   const [cooldown, setCooldown] = useState(false);
@@ -764,15 +751,13 @@ export default function TrackingPage() {
                     {dueServices.length > 0 ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {dueServices.map(([key, details]) => {
-                          const info = SERVICE_INFO[key];
-                          const Icon = info?.Icon ?? Hammer;
                           return (
-                            <div key={key} className={`flex items-center gap-3 px-3 py-2.5 rounded-2xl border ${info?.bg ?? 'bg-gray-50 border-gray-200'}`}>
-                              <div className={`p-1.5 rounded-xl bg-white/80 border ${info?.bg ?? 'border-gray-200'}`}>
-                                <Icon className={`w-3.5 h-3.5 ${info?.color ?? 'text-gray-600'}`} />
+                            <div key={key} className={`flex items-center gap-3 px-3 py-2.5 rounded-2xl border ${serviceColorClass(item(key)?.color)}`}>
+                              <div className="p-1.5 rounded-xl bg-white/80 border border-inherit">
+                                <ServiceIcon code={key} className="w-3.5 h-3.5" />
                               </div>
                               <div className="min-w-0">
-                                <p className={`text-[11px] font-black uppercase ${info?.color ?? 'text-gray-700'}`}>{info?.label ?? key}</p>
+                                <p className="text-[11px] font-black uppercase">{label(key, { [key]: details } as never)}</p>
                                 {formatFrequency((details as ServiceDetails).frequency) && (
                                   <p className="text-[9px] font-bold text-muted-foreground mt-0.5">{formatFrequency((details as ServiceDetails).frequency)}</p>
                                 )}

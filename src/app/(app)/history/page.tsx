@@ -20,15 +20,8 @@ import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 import { db } from '@/db';
 import { UserRole } from '@/lib/types';
-
-// ─── Labels ────────────────────────────────────────────────────────────────────
-
-const SERVICE_LABELS: Record<string, string> = {
-  AR_Oeffen: 'Außengehwege', AR_Hof: 'Hofbereich', Gullis: 'Gullis',
-  Ablaufrinnen: 'Ablaufrinnen', AR_Laub: 'Laub (AR)', Rasen_Fl1: 'Rasen Fl. 1',
-  Rasen_Fl2: 'Rasen Fl. 2', Gittersteine: 'Gittersteine', Gartenpflege: 'Gartenpflege',
-  Baeume_Pruefen: 'Bäume prüfen', VEG_Laub: 'Laub (VEG)',
-};
+import { useServiceCatalog } from '@/hooks/use-service-catalog';
+import type { SiteService } from '@/lib/services';
 
 const MONTH_NAMES = [
   'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
@@ -48,6 +41,7 @@ const STATUS_LABELS: Record<string, { label: string; className: string }> = {
 interface SiteRow {
   id: string; name: string; address?: string; city?: string;
   postal_code?: string; region?: string; route_code?: string; is_remote?: boolean;
+  services?: Record<string, SiteService> | null;
 }
 interface UserRow { id: string; name: string; role?: string; avatar_url?: string | null; }
 interface AssignmentRow {
@@ -96,6 +90,7 @@ const ALLOWED_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'];
 // ─── Page ────────────────────────────────────────────────────────────────────────
 
 export default function HistoryPage() {
+  const { label } = useServiceCatalog();
   const { userProfile } = useAuth();
   const companyId = userProfile?.companyId ?? '';
   const hasContext = !!companyId;
@@ -226,7 +221,7 @@ export default function HistoryPage() {
 
     const body = siteEntries.map(e => {
       const assignment = e.job_assignment_id ? assignmentsMap[e.job_assignment_id] : null;
-      const cats = (assignment?.categories ?? []).map(c => SERVICE_LABELS[c] ?? c).join(', ');
+      const cats = (assignment?.categories ?? []).map(c => label(c, selectedSite?.services)).join(', ');
       return [
         new Date(e.clock_in_datetime!).toLocaleDateString('de-DE'),
         `${fmtTime(e.clock_in_datetime)}–${fmtTime(e.clock_out_datetime)}`,
@@ -249,7 +244,7 @@ export default function HistoryPage() {
 
     const safeName = selectedSite.name.replace(/[^\w-]+/g, '_').slice(0, 40);
     return { doc, filename: `Objekt-Verlauf_${safeName}_${new Date().toISOString().slice(0, 10)}.pdf` };
-  }, [selectedSite, selectedEmployee, siteEntries, stats.totalMinutes, usersMap, assignmentsMap]);
+  }, [selectedSite, selectedEmployee, siteEntries, stats.totalMinutes, usersMap, assignmentsMap, label]);
 
   // Open an in-app preview (blob in an iframe) before the user downloads.
   const openPreview = useCallback(() => {
@@ -511,7 +506,7 @@ export default function HistoryPage() {
                                   <div className="flex flex-wrap gap-1 mt-2">
                                     {cats.map(c => (
                                       <span key={c} className="text-[10px] font-bold bg-primary/10 text-primary rounded px-1.5 py-0.5">
-                                        {SERVICE_LABELS[c] ?? c}
+                                        {label(c, selectedSite?.services)}
                                       </span>
                                     ))}
                                   </div>

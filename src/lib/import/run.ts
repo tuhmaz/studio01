@@ -27,6 +27,7 @@ import {
   parseServices,
   type ImportRow,
 } from '@/lib/import/fields';
+import { loadCatalog } from '@/lib/service-catalog';
 import { serviceLabel } from '@/lib/services';
 import { mailEnabled } from '@/lib/mail';
 import { sendInvite } from '@/lib/account-mail';
@@ -82,6 +83,7 @@ async function planSites(db: Db, companyId: string, rows: ImportRow[]): Promise<
   const existing = await db`SELECT address, city FROM job_sites WHERE company_id = ${companyId}`;
   const known = new Set(existing.map(s => key(s.address, s.city)));
   const clients = await db`SELECT name FROM clients WHERE company_id = ${companyId}`;
+  const catalog = (await loadCatalog(db, companyId)).items;
   const knownClients = new Set(clients.map(c => key(c.name)));
   const newClients = new Set<string>();
   const inFile = new Map<string, number>();
@@ -111,7 +113,7 @@ async function planSites(db: Db, companyId: string, rows: ImportRow[]): Promise<
     if (inFile.has(k)) return { result: { ...result, status: 'skip', messages: [`Doppelt in der Datei (wie Zeile ${inFile.get(k)})`] } };
     inFile.set(k, row);
 
-    const services = parseServices(raw.services, months!);
+    const services = parseServices(raw.services, months!, catalog);
     const own = Object.entries(services).filter(([, s]) => s.label).map(([code, s]) => serviceLabel(code, { [code]: s }));
     if (own.length) result.messages.push(`Eigene Leistung: ${own.join(', ')}`);
     if (raw.services && raw.months) result.messages.push(`Monate: ${months!.length === 12 ? 'ganzjährig' : months!.map(m => m.trim()).join(' ')}`);
