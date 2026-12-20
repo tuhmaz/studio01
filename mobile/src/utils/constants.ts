@@ -1,4 +1,6 @@
 import { hasKey, t, type Key } from '@/i18n';
+import { catalogItem } from '@/utils/catalog';
+
 export const COLORS = {
   primary:    '#0f2850',
   primaryLight:'#1a3d70',
@@ -49,10 +51,17 @@ export const CATEGORY_LABELS: Record<string, string> = {
   LAUBAUFNAHME:    'Laubaufnahme',
 };
 
-/** Display name of a service code, including company-defined "custom_…" services. */
-export function categoryLabel(code: string): string {
+/**
+ * Display name of a service. The company's catalog on the server decides; as
+ * long as a service still has its standard name, it is shown in the worker's
+ * language. `fallback` is the name the server sent along (checklist).
+ */
+export function categoryLabel(code: string, fallback?: string): string {
+  const item = catalogItem(code);
+  if (item && !item.standard) return item.label;
   const key = `svc.${code}` as Key;
   if (hasKey(key)) return t(key);
+  if (fallback) return fallback;
   if (CATEGORY_LABELS[code]) return CATEGORY_LABELS[code];
   if (code.startsWith('custom_')) {
     const words = code.slice('custom_'.length).replace(/_/g, ' ');

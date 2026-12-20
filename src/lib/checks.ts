@@ -2,7 +2,8 @@
 import type { SessionPayload } from '@/lib/auth-server';
 import type { Db } from '@/lib/db';
 import { normalizeRole } from '@/lib/permissions';
-import { checklistCodes, serviceLabel, type SiteService } from '@/lib/services';
+import { loadCatalog } from '@/lib/service-catalog';
+import { checklistCodes, serviceLabel, type CatalogItem, type SiteService } from '@/lib/services';
 
 export class CheckError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -24,6 +25,7 @@ export interface Visit {
   site_address: string | null;
   site_city: string | null;
   services: Record<string, SiteService> | null;
+  catalog: CatalogItem[];
 }
 
 export async function loadVisit(db: Db, companyId: string, assignmentId: string): Promise<Visit> {
@@ -36,7 +38,7 @@ export async function loadVisit(db: Db, companyId: string, assignmentId: string)
      WHERE a.id = ${assignmentId} AND a.company_id = ${companyId}
   `;
   if (!visit) throw new CheckError('Einsatz nicht gefunden', 404);
-  return visit as Visit;
+  return { ...visit, catalog: (await loadCatalog(db, companyId)).items } as Visit;
 }
 
 /** Workers only see and tick the checklists of visits they are assigned to. */
@@ -48,7 +50,7 @@ export function assertVisitAccess(session: SessionPayload, visit: Visit) {
 }
 
 export function checklistItems(visit: Visit) {
-  return checklistCodes(visit.categories).map(code => ({ code, label: serviceLabel(code, visit.services) }));
+  return checklistCodes(visit.categories).map(code => ({ code, label: serviceLabel(code, visit.services, visit.catalog) }));
 }
 
 export function presentCheck<T extends Record<string, unknown>>(row: T) {

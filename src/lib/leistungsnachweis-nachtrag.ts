@@ -12,6 +12,7 @@
  *  - Zurücknehmen löscht nur die Nachträge eines Einsatzes.
  */
 import type { Db } from '@/lib/db';
+import { loadCatalog } from '@/lib/service-catalog';
 import { checklistCodes, serviceLabel, type SiteService } from '@/lib/services';
 import { periodRange } from '@/lib/leistungsnachweis-types';
 import { berlinToday } from '@/lib/notifications';
@@ -48,6 +49,7 @@ export async function nachtragen(
   if (assignmentId && !visits.length) throw new NachtragError('Einsatz nicht gefunden oder liegt in der Zukunft', 404);
 
   const services = site.services as Record<string, SiteService> | null;
+  const catalog = (await loadCatalog(db, companyId)).items;
   let visitCount = 0;
   let serviceCount = 0;
   for (const v of visits) {
@@ -63,7 +65,7 @@ export async function nachtragen(
           (company_id, job_assignment_id, job_site_id, service_code, service_label, status,
            employee_id, employee_name, checked_at, source)
         VALUES
-          (${companyId}, ${v.id}, ${siteId}, ${code}, ${serviceLabel(code, services)}, 'done',
+          (${companyId}, ${v.id}, ${siteId}, ${code}, ${serviceLabel(code, services, catalog)}, 'done',
            ${session.userId}, ${session.name},
            ${at ? db`${at}::timestamptz` : db`(${v.date}::date + time '12:00') AT TIME ZONE 'Europe/Berlin'`},
            'office')

@@ -25,35 +25,23 @@ import {
   Tabs, TabsContent, TabsList, TabsTrigger
 } from '@/components/ui/tabs';
 import {
-  MapPin, Upload, Loader2, Building2, FileSpreadsheet,
-  Trash2, Search, Waves, Leaf, TreePine, CheckCircle2,
+  MapPin, Upload, Loader2, FileSpreadsheet,
+  Trash2, Search, CheckCircle2,
   Table as TableIcon, CalendarDays, Info, Clock, Navigation,
-  Plus, Pencil, Snowflake, ClipboardCheck,
+  Plus, Pencil, Snowflake, 
 } from 'lucide-react';
 import { parseExcelDirect } from '@/ai/flows/parse-excel-direct';
 import { GERMAN_MONTHS } from '@/ai/flows/parse-excel-plan-shared';
 import { useToast } from '@/hooks/use-toast';
 import * as XLSX from 'xlsx';
 import { UserRole, JobSite } from '@/lib/types';
-import { customServiceCode, isCustomService, serviceLabel } from '@/lib/services';
+import { CUSTOM_CATEGORY, isCustomService, newServiceCode, serviceLabel, type CatalogItem } from '@/lib/services';
+import { refreshServiceCatalog, useServiceCatalog } from '@/hooks/use-service-catalog';
+import { ServiceIcon, serviceColorClass } from '@/components/services/service-style';
 import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 
 // ─── Konstanten ──────────────────────────────────────────────────────────────
-
-const SERVICE_LABELS: Record<string, { label: string; icon: React.ReactNode; color: string; category: string }> = {
-  AR_Oeffen:       { label: 'Außengehwege',    icon: <Building2 className="w-3 h-3" />,    color: 'bg-blue-50 text-blue-700 border-blue-200', category: 'Reinigung' },
-  AR_Hof:          { label: 'Hofbereich',      icon: <Building2 className="w-3 h-3" />,    color: 'bg-blue-50 text-blue-700 border-blue-200', category: 'Reinigung' },
-  Gullis:          { label: 'Gullis',          icon: <Waves className="w-3 h-3" />,        color: 'bg-slate-100 text-slate-800 border-slate-300', category: 'Infrastruktur' },
-  Ablaufrinnen:    { label: 'Ablaufrinnen',    icon: <Waves className="w-3 h-3" />,        color: 'bg-slate-100 text-slate-800 border-slate-300', category: 'Infrastruktur' },
-  AR_Laub:         { label: 'Laub AR',         icon: <Leaf className="w-3 h-3" />,         color: 'bg-yellow-50 text-yellow-700 border-yellow-200', category: 'Saison' },
-  Rasen_Fl1:       { label: 'Rasen Fl. 1',     icon: <TreePine className="w-3 h-3" />,     color: 'bg-green-50 text-green-700 border-green-200', category: 'Grünpflege' },
-  Rasen_Fl2:       { label: 'Rasen Fl. 2',     icon: <TreePine className="w-3 h-3" />,     color: 'bg-green-50 text-green-700 border-green-200', category: 'Grünpflege' },
-  Gittersteine:    { label: 'Gittersteine',    icon: <TreePine className="w-3 h-3" />,     color: 'bg-emerald-50 text-emerald-700 border-emerald-200', category: 'Grünpflege' },
-  Gartenpflege:    { label: 'Gartenpflege',    icon: <TreePine className="w-3 h-3" />,     color: 'bg-red-50 text-red-700 border-red-200', category: 'Garten' },
-  Baeume_Pruefen:  { label: 'Bäume Prüfen',    icon: <TreePine className="w-3 h-3" />,     color: 'bg-amber-100 text-amber-900 border-amber-300', category: 'Sicherheit' },
-  VEG_Laub:        { label: 'Laub VEG',        icon: <Leaf className="w-3 h-3" />,         color: 'bg-yellow-50 text-yellow-700 border-yellow-200', category: 'Saison' },
-};
 
 // Short month labels for table header
 const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
@@ -85,8 +73,7 @@ interface SiteForm {
   winterNotes: string;
 }
 
-const emptyServices = (): Record<string, ServiceForm> =>
-  Object.fromEntries(Object.keys(SERVICE_LABELS).map(k => [k, { isActive: false, frequency: '', months: [] }]));
+const EMPTY_SERVICE: ServiceForm = { isActive: false, frequency: '', months: [] };
 
 const emptyForm = (): SiteForm => ({
   id: '',
@@ -99,23 +86,21 @@ const emptyForm = (): SiteForm => ({
   distanceFromHQ: '0',
   estimatedTravelTimeMinutesFromHQ: '0',
   isRemote: false,
-  services: emptyServices(),
+  services: {},
   winterEnabled: false,
   winterAreas: 'Gehweg, Hauseingang',
   winterNotes: '',
 });
 
 function siteToForm(site: any): SiteForm {
-  const services = emptyServices();
+  const services: Record<string, ServiceForm> = {};
   Object.entries(site.services || {}).forEach(([k, v]: [string, any]) => {
-    if (services[k] || isCustomService(k)) {
-      services[k] = {
-        isActive: v.isActive || false,
-        frequency: v.frequency || '',
-        months: v.months || [],
-        ...(isCustomService(k) ? { label: v.label || serviceLabel(k) } : {}),
-      };
-    }
+    services[k] = {
+      isActive: v.isActive || false,
+      frequency: v.frequency || '',
+      months: v.months || [],
+      ...(isCustomService(k) ? { label: v.label || serviceLabel(k) } : {}),
+    };
   });
   return {
     id: site.id || '',
@@ -145,13 +130,13 @@ function formToSiteData(form: SiteForm): any {
   const hasCoordinates = Number.isFinite(lat) && Number.isFinite(lng);
   const services: Record<string, any> = {};
   Object.entries(form.services).forEach(([k, v]) => {
-    // Company-defined services are kept even while switched off, so their name is not lost.
-    if (v.isActive || isCustomService(k)) {
+    // Services named on this site are kept even while switched off, so their name is not lost.
+    if (v.isActive || v.label) {
       services[k] = {
         isActive: v.isActive,
         frequency: v.frequency || null,
         months: v.months,
-        ...(isCustomService(k) ? { label: v.label } : {}),
+        ...(v.label ? { label: v.label } : {}),
       };
     }
   });
@@ -179,6 +164,7 @@ function formToSiteData(form: SiteForm): any {
 // ─── Monthly Catalog ──────────────────────────────────────────────────────────
 
 function MonthlyCatalog({ services }: { services: any }) {
+  const { item, label } = useServiceCatalog();
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-2">
@@ -194,9 +180,9 @@ function MonthlyCatalog({ services }: { services: any }) {
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {activeServices.length > 0 ? activeServices.map(([code]) => (
-                  <div key={code} className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[9px] font-black ${SERVICE_LABELS[code]?.color || 'bg-gray-50'}`}>
-                    {SERVICE_LABELS[code]?.icon}
-                    {SERVICE_LABELS[code]?.label || code}
+                  <div key={code} className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[9px] font-black ${serviceColorClass(item(code)?.color)}`}>
+                    <ServiceIcon code={code} />
+                    {label(code, services)}
                   </div>
                 )) : (
                   <span className="text-[10px] italic text-muted-foreground/50 font-medium">Keine Arbeiten geplant</span>
@@ -218,6 +204,7 @@ function SiteCard({ site, onView, onEdit, onDelete }: {
   onEdit: (site: any) => void;
   onDelete: (site: any) => void;
 }) {
+  const { item, label } = useServiceCatalog();
   const services = Object.entries(site.services || {}).filter(([, s]: [any, any]) => s.isActive);
 
   return (
@@ -269,8 +256,8 @@ function SiteCard({ site, onView, onEdit, onDelete }: {
         <CardContent className="p-4 pt-0 space-y-3">
           <div className="flex flex-wrap gap-1 mt-2">
             {services.slice(0, 4).map(([code, details]: [any, any]) => (
-              <div key={code} className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[8px] font-black ${SERVICE_LABELS[code]?.color || 'bg-gray-50'}`}>
-                {SERVICE_LABELS[code]?.icon}
+              <div key={code} title={label(code, site.services)} className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[8px] font-black ${serviceColorClass(item(code)?.color)}`}>
+                <ServiceIcon code={code} />
                 {details.frequency || 'Aktiv'}
               </div>
             ))}
@@ -293,6 +280,7 @@ function SiteDetailDialog({ site, open, onClose, onEdit, onDelete }: {
   onEdit: (site: any) => void;
   onDelete: (site: any) => void;
 }) {
+  const { item, label } = useServiceCatalog();
   if (!site) return null;
   const services = Object.entries(site.services || {}).filter(([, s]: [any, any]) => s.isActive);
 
@@ -360,12 +348,12 @@ function SiteDetailDialog({ site, open, onClose, onEdit, onDelete }: {
                     <Card key={code} className="p-5 border-none shadow-sm rounded-2xl bg-white group hover:shadow-md transition-all">
                       <div className="flex justify-between items-start mb-3">
                         <div className="flex items-center gap-2">
-                          <div className={`p-2 rounded-xl ${SERVICE_LABELS[code]?.color || 'bg-gray-100'}`}>
-                            {SERVICE_LABELS[code]?.icon}
+                          <div className={`p-2 rounded-xl ${serviceColorClass(item(code)?.color)}`}>
+                            <ServiceIcon code={code} />
                           </div>
                           <div>
-                            <p className="text-[10px] font-black uppercase text-muted-foreground">{SERVICE_LABELS[code]?.category}</p>
-                            <p className="text-xs font-black uppercase text-foreground">{SERVICE_LABELS[code]?.label || code}</p>
+                            <p className="text-[10px] font-black uppercase text-muted-foreground">{item(code)?.category}</p>
+                            <p className="text-xs font-black uppercase text-foreground">{label(code, site.services)}</p>
                           </div>
                         </div>
                         {details.annualCount && (
@@ -476,7 +464,7 @@ function AddEditSiteDialog({ open, site, nextId, availableRegions, onSave, onClo
   };
 
   const setSvc = (key: string, field: string, value: any) =>
-    setForm(f => ({ ...f, services: { ...f.services, [key]: { ...f.services[key], [field]: value } } }));
+    setForm(f => ({ ...f, services: { ...f.services, [key]: { ...(f.services[key] ?? EMPTY_SERVICE), [field]: value } } }));
 
   const toggleMonth = (key: string, month: string) => {
     setForm(f => {
@@ -492,27 +480,30 @@ function AddEditSiteDialog({ open, site, nextId, availableRegions, onSave, onClo
 
   const canSave = form.id.trim() && form.city.trim();
 
+  const { items: catalog } = useServiceCatalog();
   const [newServiceLabel, setNewServiceLabel] = useState('');
-  const serviceRows: Array<[string, { label: string; icon: React.ReactNode; color: string; category: string }]> = [
-    ...Object.entries(SERVICE_LABELS),
+  // Katalog der Firma; Ausgeblendetes nur, wenn es hier schon verwendet wird.
+  const offered = catalog.filter(i => !i.hidden || form.services[i.code]?.isActive);
+  const serviceRows: CatalogItem[] = [
+    ...offered,
+    // Gerade ergänzt (oder früher am Objekt angelegt und abgeschaltet): noch nicht im Katalog.
     ...Object.entries(form.services)
-      .filter(([code]) => isCustomService(code))
-      .map(([code, svc]) => [code, {
-        label: svc.label || serviceLabel(code),
-        icon: <ClipboardCheck className="w-3 h-3" />,
-        color: 'bg-violet-50 text-violet-700 border-violet-200',
-        category: 'Eigene Leistung',
-      }] as [string, { label: string; icon: React.ReactNode; color: string; category: string }]),
+      .filter(([code, svc]) => (svc.isActive || svc.label) && !catalog.some(i => i.code === code))
+      .map(([code, svc]): CatalogItem => ({
+        code, label: svc.label || serviceLabel(code), category: CUSTOM_CATEGORY, color: 'violet', hidden: false, standard: false, fromSite: true,
+      })),
   ];
 
   const addCustomService = () => {
-    const label = newServiceLabel.trim().slice(0, 60);
-    if (!label) return;
-    const code = customServiceCode(label);
-    setForm(f => f.services[code] ? f : {
-      ...f,
-      services: { ...f.services, [code]: { isActive: true, frequency: '', months: [], label } },
-    });
+    const name = newServiceLabel.trim().slice(0, 60);
+    if (!name) return;
+    // Gibt es die Leistung schon (auch ausgeblendet), wird sie nur eingeschaltet.
+    const existing = [...catalog, ...serviceRows].find(i => i.label.toLowerCase() === name.toLowerCase());
+    if (existing) setSvc(existing.code, 'isActive', true);
+    else {
+      const code = newServiceCode(name, new Set([...catalog.map(i => i.code), ...Object.keys(form.services)]));
+      setForm(f => ({ ...f, services: { ...f.services, [code]: { isActive: true, frequency: '', months: [], label: name } } }));
+    }
     setNewServiceLabel('');
   };
 
@@ -755,7 +746,8 @@ function AddEditSiteDialog({ open, site, nextId, availableRegions, onSave, onClo
                     </tr>
                   </thead>
                   <tbody>
-                    {serviceRows.map(([code, info]) => {
+                    {serviceRows.map(info => {
+                      const { code } = info;
                       const svc = form.services[code];
                       const isActive = svc?.isActive || false;
                       return (
@@ -765,12 +757,12 @@ function AddEditSiteDialog({ open, site, nextId, availableRegions, onSave, onClo
                         >
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2">
-                              <div className={`p-1.5 rounded-lg border ${info.color}`}>{info.icon}</div>
+                              <div className={`p-1.5 rounded-lg border ${serviceColorClass(info.color)}`}><ServiceIcon code={code} /></div>
                               <div>
                                 <p className="font-black text-[9px] uppercase text-muted-foreground">{info.category}</p>
                                 <p className="font-black text-[10px] uppercase">{info.label}</p>
                               </div>
-                              {isCustomService(code) && (
+                              {!catalog.some(i => i.code === code) && (
                                 <button
                                   type="button"
                                   onClick={() => removeCustomService(code)}
@@ -827,7 +819,7 @@ function AddEditSiteDialog({ open, site, nextId, availableRegions, onSave, onClo
                 <Button type="button" variant="outline" size="sm" className="rounded-xl h-9 font-black gap-1" onClick={addCustomService} disabled={!newServiceLabel.trim()}>
                   <Plus className="w-3.5 h-3.5" /> Hinzufügen
                 </Button>
-                <p className="text-[10px] text-muted-foreground ml-2">Aktive Leistungen eines Monats erscheinen bei jedem Einsatz als Checkliste in der App.</p>
+                <p className="text-[10px] text-muted-foreground ml-2">Neue Leistungen stehen danach bei allen Objekten zur Auswahl. Namen ändern: Einstellungen → Leistungskatalog.</p>
               </div>
             </TabsContent>
           </Tabs>
@@ -857,6 +849,7 @@ function AddEditSiteDialog({ open, site, nextId, availableRegions, onSave, onClo
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function JobsPage() {
+  const { items: catalog } = useServiceCatalog();
   const [isParsing, setIsParsing] = useState(false);
   const [importStatus, setImportStatus] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -960,6 +953,7 @@ export default function JobsPage() {
         description: `${data.city} (${data.id}) wurde erfolgreich gespeichert.`,
       });
       refreshSites();
+      refreshServiceCatalog(); // neue eigene Leistungen überall anbieten
       setIsAddEditOpen(false);
     } catch (error: any) {
       toast({ variant: 'destructive', title: 'Fehler', description: error.message });
@@ -1170,9 +1164,9 @@ export default function JobsPage() {
                 <TableIcon className="w-4 h-4" /> Legende &amp; Farbcodes
               </h3>
               <div className="space-y-3">
-                {Object.entries(SERVICE_LABELS).map(([key, info]) => (
-                  <div key={key} className="flex items-center gap-3 p-2 rounded-xl hover:bg-gray-50 transition-colors">
-                    <div className={`p-2 rounded-lg shadow-sm ${info.color}`}>{info.icon}</div>
+                {catalog.filter(i => !i.hidden).map(info => (
+                  <div key={info.code} className="flex items-center gap-3 p-2 rounded-xl hover:bg-gray-50 transition-colors">
+                    <div className={`p-2 rounded-lg shadow-sm ${serviceColorClass(info.color)}`}><ServiceIcon code={info.code} /></div>
                     <div>
                       <p className="text-[9px] font-black uppercase text-primary/50">{info.category}</p>
                       <p className="text-[10px] font-black uppercase text-foreground">{info.label}</p>

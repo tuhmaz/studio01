@@ -13,12 +13,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { MediaImage } from '@/components/MediaImage';
-import { hasKey, t, type Key } from '@/i18n';
+import { t } from '@/i18n';
 import { de } from '@/i18n/locales/de';
 
 const QUICK_REASONS = ['check.reason.noAccess', 'check.reason.parked', 'check.reason.weather', 'check.reason.noMaterial'] as const;
 import { useAuth } from '@/context/AuthContext';
-import { COLORS } from '@/utils/constants';
+import { COLORS, categoryLabel } from '@/utils/constants';
+import { useCatalog } from '@/sync/catalog';
 import { checkService, loadChecklist, type ChecklistData, type ChecklistItem as Item } from '@/sync/field';
 
 async function takePhoto(): Promise<string | null> {
@@ -34,6 +35,7 @@ async function takePhoto(): Promise<string | null> {
 
 export function ChecklistModal({ assignmentId, onClose }: { assignmentId: string; onClose: (done: number, total: number) => void }) {
   const { user } = useAuth();
+  useCatalog();
   const [data, setData] = useState<ChecklistData | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reasonFor, setReasonFor] = useState<string | null>(null);
@@ -117,7 +119,7 @@ export function ChecklistModal({ assignmentId, onClose }: { assignmentId: string
             return (
               <View key={item.code} style={[s.card, status === 'done' && s.cardDone, status === 'not_possible' && s.cardFailed]}>
                 <View style={s.row}>
-                  <Text style={s.label}>{hasKey(`svc.${item.code}`) ? t(`svc.${item.code}` as Key) : item.label}</Text>
+                  <Text style={s.label}>{categoryLabel(item.code, item.label)}</Text>
                   {isBusy && <ActivityIndicator color={COLORS.primary} />}
                 </View>
                 {status === 'not_possible' && <Text style={s.reason}>{t('check.notPossible', { reason: item.check?.reason ?? '' })}</Text>}

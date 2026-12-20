@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MailSettingsCard } from '@/components/settings/MailSettingsCard';
 import { PayrollSettingsCard } from '@/components/settings/PayrollSettingsCard';
+import { ServiceCatalogCard } from '@/components/settings/ServiceCatalogCard';
 import { SampleDataCard } from '@/components/settings/SampleDataCard';
 import { DataExportCard } from '@/components/settings/DataExportCard';
 import { Shell } from '@/components/layout/Shell';
@@ -502,6 +503,8 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         )}
+
+        {canManageSettings && !loading && <ServiceCatalogCard />}
 
         {canManageSettings && !loading && !userProfile?.demo && <SampleDataCard />}
 

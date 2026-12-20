@@ -11,6 +11,7 @@ import { useNotifications } from '@/notifications/NotificationsContext';
 import { apiData } from '@/api/client';
 import { isManagement as isManagementRole, isFieldRole } from '@/utils/roles';
 import { COLORS, categoryLabel } from '@/utils/constants';
+import { useCatalog } from '@/sync/catalog';
 import { formatDate, formatDateFull, formatTime, elapsedMinutes, formatDuration } from '@/utils/helpers';
 import { dateLocale, t, rtlFlip } from '@/i18n';
 
@@ -81,6 +82,7 @@ const statusLabel = (status: string) =>
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 export default function HomeScreen() {
+  useCatalog();
   const { user } = useAuth();
   const { unread, refresh: refreshUnread } = useNotifications();
   useFocusEffect(useCallback(() => { refreshUnread(); }, [refreshUnread]));

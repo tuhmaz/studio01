@@ -250,8 +250,13 @@ doppelt gebucht wird. Abgeschlossene Abrechnungen bleiben unverändert.
 
 ## Leistungsnachweis
 
-Each site's services (Objekte → *Leistungen & Monate*, with the standard
-catalog plus the company's own services such as "Treppenhaus reinigen")
+Each company has its own service catalog (Einstellungen → *Leistungskatalog*,
+stored in `companies.service_catalog`, served by `/api/services`): names,
+groups, colors, order and visibility. Web and worker app both read it from the
+server, so changes need no app update. Codes never change; a company starts with
+the standard list in `src/lib/services.ts`.
+
+Each site's services (Objekte → *Leistungen & Monate*)
 become the checklist of every visit planned in the Einsatzplanung.
 
 - Worker app: *Zeiterfassung* → active shift → **Checkliste**. Per service:

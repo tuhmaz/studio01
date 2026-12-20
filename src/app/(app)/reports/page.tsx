@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { generateArbeitszeitnachweis, LohnExportEntry, CompanySettings, save } from '@/lib/export-lohn';
 import { buildPayslipPdf } from '@/lib/payroll/payslip-pdf';
-import { serviceLabel } from '@/lib/services';
+import { useServiceCatalog, type ServiceLabeler } from '@/hooks/use-service-catalog';
 import { api as payrollApi, type PayslipDetail } from '@/components/payroll/types';
 import { User, JobSite } from '@/lib/types';
 import { useAuth } from '@/db/provider';
@@ -367,7 +367,7 @@ async function svgToPng(svgDataUrl: string): Promise<string> {
 
 // ─── PDF Export Helper ────────────────────────────────────────────────────────
 
-function toExportEntries(entries: EnrichedEntry[]): LohnExportEntry[] {
+function toExportEntries(entries: EnrichedEntry[], label: ServiceLabeler): LohnExportEntry[] {
   return entries
     .filter(e => e.entry.clockInDateTime && e.entry.clockOutDateTime)
     .map(e => {
@@ -392,7 +392,7 @@ function toExportEntries(entries: EnrichedEntry[]): LohnExportEntry[] {
         isRemote:           isFarSite(e.site),
         distanceKm:         Number(e.site?.distanceFromHQ ?? 0),
         travelBonusMinutes,
-        categories:         (e.assignment?.categories ?? []).map(code => serviceLabel(code, e.site?.services as any)),
+        categories:         (e.assignment?.categories ?? []).map(code => label(code, e.site?.services as any)),
       };
     });
 }
@@ -410,6 +410,7 @@ function WorkerDetailDialog({
   onVoidEntry?: (entryId: string) => Promise<void>;
   onEditEntry?: (entryId: string, start: string, end: string) => Promise<void>;
 }) {
+  const { label } = useServiceCatalog();
   const [confirmVoidId, setConfirmVoidId] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   
@@ -470,7 +471,7 @@ function WorkerDetailDialog({
         statusTaetigkeit: user.statusTaetigkeit,
         signatureData,
       },
-      entries: toExportEntries(entries),
+      entries: toExportEntries(entries, label),
       month,
       year,
       company: company ?? { name: '' },
