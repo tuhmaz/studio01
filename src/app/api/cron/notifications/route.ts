@@ -8,6 +8,7 @@
  *  3. Abgelaufene Live-Demos löschen.
  *  4. Nach Vertragsende: Hinweis-Mails und Löschung der Firmendaten (höchstens alle 6 h).
  *  5. Neue Fassungen des Lohnsteuer-PAP beim BMF abrufen (höchstens alle 12 h).
+ *  6. Dauerpläne: Einsätze der nächsten zwei Wochen anlegen (höchstens stündlich).
  * Disabled (503) unless CRON_SECRET is set.
  */
 import { Buffer } from 'node:buffer';
@@ -18,6 +19,7 @@ import { deliverPendingPush } from '@/lib/notifications';
 import { cleanupDemos, cleanupUnverifiedSignups } from '@/lib/demo';
 import { runRetentionThrottled } from '@/lib/data-lifecycle';
 import { autoUpdatePapsThrottled } from '@/lib/payroll/years';
+import { syncAllPlansThrottled } from '@/lib/visit-plans';
 
 function authorized(req: NextRequest, secret: string) {
   const given = Buffer.from(req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
@@ -38,5 +40,6 @@ export async function GET(req: NextRequest) {
   const unverifiedRemoved = await cleanupUnverifiedSignups();
   const retention = await runRetentionThrottled();
   const pap = await autoUpdatePapsThrottled().catch(error => ({ error: (error as Error).message }));
-  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved, retention, pap });
+  const visitPlans = await syncAllPlansThrottled().catch(error => ({ error: (error as Error).message }));
+  return NextResponse.json({ reminders, push, demosRemoved, unverifiedRemoved, retention, pap, visitPlans });
 }
