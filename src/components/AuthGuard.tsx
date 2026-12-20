@@ -18,6 +18,7 @@ const ROUTE_ROLE_ACCESS: Record<string, UserRole[]> = {
   '/schedule':   ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'ACCOUNTANT', 'LEADER', 'WORKER'],
   '/tracking':   ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'ACCOUNTANT', 'LEADER', 'WORKER'],
   '/deployment': ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'],
+  '/dauerplan':  ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'],
   '/jobs':       ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'],
   '/history':    ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'],
   '/winter':     ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'],

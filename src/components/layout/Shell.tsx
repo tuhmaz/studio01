@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard, Calendar, MapPin, Users, FileText, LogOut,
-  Clock, Briefcase, UserCheck, Settings, Lock, Loader2, Wallet, History, Snowflake, ClipboardCheck, Building2, CreditCard } from 'lucide-react';
+  Clock, Briefcase, UserCheck, Settings, Lock, Loader2, Wallet, History, Snowflake, Repeat, ClipboardCheck, Building2, CreditCard } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
@@ -54,6 +54,7 @@ export function Shell({ children, userRole, userName }: ShellProps) {
     { label: 'Übersicht',     icon: LayoutDashboard, href: '/dashboard',  roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'ACCOUNTANT', 'LEADER', 'WORKER'] },
     { label: 'Tourplan',      icon: Calendar,        href: '/schedule',   roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'ACCOUNTANT', 'LEADER', 'WORKER'] },
     { label: 'Einsatzplanung',icon: UserCheck,       href: '/deployment', roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'] },
+    { label: 'Dauerplan',     icon: Repeat,          href: '/dauerplan',  roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'] },
     { label: 'Objekte',       icon: Briefcase,       href: '/jobs',       roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'] },
     { label: 'Objekt-Verlauf',icon: History,         href: '/history',    roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'] },
     { label: 'Winterdienst',  icon: Snowflake,       href: '/winter',     roles: ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'LEADER'] },

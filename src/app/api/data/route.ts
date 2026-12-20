@@ -13,6 +13,7 @@ import { ALWAYS_FORBIDDEN_WRITE_FIELDS } from '@/lib/security';
 import { MediaError, externalizeWorkLogMedia } from '@/lib/media';
 import { isValidBic, isValidIban, normalizeIban, normalizeSvNr } from '@/lib/payroll/validate';
 import { writeAuditLog } from '@/lib/audit';
+import { endPlansOfSites } from '@/lib/visit-plans';
 
 type FilterValue = string | number | boolean | null;
 type Filters = Record<string, FilterValue>;
@@ -582,6 +583,14 @@ export async function POST(req: NextRequest) {
                  scheduled_date = ${today}
                  OR (scheduled_date < ${today} AND status != 'COMPLETED')
                )
+               -- Dauerplan: nicht begonnene alte Besuche ausblenden, sobald der nächste da ist –
+               -- sonst sammelt sich beim Mitarbeiter jede ausgelassene Woche an.
+               AND NOT (
+                 a.plan_id IS NOT NULL AND a.scheduled_date < ${today} AND a.status = 'PENDING'
+                 AND EXISTS (SELECT 1 FROM job_assignments n
+                              WHERE n.company_id = a.company_id AND n.plan_id = a.plan_id AND n.is_plan_published
+                                AND n.scheduled_date > a.scheduled_date AND n.scheduled_date <= ${today})
+               )
           `;
 
           const requestedWorkerId = typeof body.workerId === 'string' ? body.workerId : null;
@@ -800,6 +809,10 @@ export async function POST(req: NextRequest) {
             const targets = (await db`SELECT id::text AS id FROM users WHERE ${whereClause}`).map(r => r.id as string);
             if (targets.includes(session.userId)) throw new EmploymentError('Das eigene Konto kann nicht gelöscht werden.');
             await assertNoEmployeeHistory(db, session.companyId, targets);
+          }
+          if (table === 'job_sites') {
+            const sites = (await db`SELECT id FROM job_sites WHERE ${whereClause}`).map(r => r.id as string);
+            await endPlansOfSites(db, session.companyId, sites, session.userId);
           }
           await db`DELETE FROM ${db(table)} WHERE ${whereClause}`;
           if (beforeDelete) await notifyAssignmentChanges(db, session.companyId, beforeDelete, [], session.userId);

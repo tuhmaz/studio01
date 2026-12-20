@@ -248,6 +248,23 @@ Grund. „Ins Arbeitszeitkonto buchen“ legt eine Korrekturbuchung an; was erle
 ist, steht je Zeitraum in `hours_check_items` (Migration 0025), damit nichts
 doppelt gebucht wird. Abgeschlossene Abrechnungen bleiben unverändert.
 
+## Dauerplan (recurring visits)
+
+*Dauerplan* (admin, manager, team leader) turns a rule – site, weekdays, every
+1/2/4 weeks, team, services – into ordinary rows in `job_assignments`, 14 days
+ahead (`src/lib/visit-plans.ts`, dates and public holidays in
+`src/lib/visit-plan-dates.ts`). The existing notifications cron job tops the
+visits up at most once an hour; no additional scheduled task is needed.
+
+- `visit_plan_days` records every date a plan has handled, so a visit that was
+  deleted or moved by hand is never created again.
+- Changing, pausing or ending a plan only touches future visits that nobody has
+  edited or started.
+- A service marked *einmal im Monat* goes on the first visit of the month.
+  Services are only planned in the months entered at the site.
+- On a public holiday of the plan's federal state nothing is created; the office
+  decides: move, plan anyway or cancel.
+
 ## Leistungsnachweis
 
 Each company has its own service catalog (Einstellungen → *Leistungskatalog*,
