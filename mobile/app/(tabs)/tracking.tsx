@@ -10,6 +10,7 @@ import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '@/context/AuthContext';
 import { COLORS, categoryLabel, GPS_RADIUS_METERS } from '@/utils/constants';
+import { useCatalog } from '@/sync/catalog';
 import { gpsDistance, formatDuration, formatTime, elapsedMinutes } from '@/utils/helpers';
 import { ChecklistModal } from '@/components/Checklist';
 import { fetchWinterSites, queuedEntries } from '@/api/winter';
@@ -28,6 +29,7 @@ function isRemoteSite(site?: JobSite | null) {
 }
 
 export default function TrackingScreen() {
+  useCatalog();
   const { user } = useAuth();
   const { lastSyncAt } = useSync();
   // Teamleiter-Regel: hat ein Einsatz einen Teamleiter, stempelt nur er das Team.

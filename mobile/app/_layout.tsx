@@ -6,12 +6,14 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { SyncProvider } from '@/sync/SyncContext';
+import { useCatalogSync } from '@/sync/catalog';
 import { I18nProvider } from '@/i18n';
 import { NotificationsProvider } from '@/notifications/NotificationsContext';
 import { COLORS } from '@/utils/constants';
 
 function RootLayoutNav() {
   const { user, loading } = useAuth();
+  useCatalogSync(user);
 
   useEffect(() => {
     if (!loading) {

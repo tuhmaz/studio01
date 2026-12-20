@@ -15,6 +15,8 @@ import { useAuth } from '@/context/AuthContext';
 import { apiData } from '@/api/client';
 import { isManagement, isFieldRole } from '@/utils/roles';
 import { COLORS, categoryLabel } from '@/utils/constants';
+import { serviceColors } from '@/utils/catalog';
+import { useCatalog } from '@/sync/catalog';
 import { dateLocale, t, rtlFlip } from '@/i18n';
 import { randomId, gpsDistance } from '@/utils/helpers';
 
@@ -34,19 +36,11 @@ function normalizeMonth(m: string): string | null {
   return null;
 }
 
-// Service display config (mirrors web SERVICE_LABELS)
-const SERVICE_META: Record<string, { label: string; icon: string; bg: string; text: string; border: string }> = {
-  AR_Oeffen:      { label: 'Außengehwege',  icon: 'walk-outline',         bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' },
-  AR_Hof:         { label: 'Hofbereich',     icon: 'home-outline',         bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' },
-  Gullis:         { label: 'Gullis',         icon: 'water-outline',        bg: '#f8fafc', text: '#334155', border: '#cbd5e1' },
-  Ablaufrinnen:   { label: 'Ablaufrinnen',   icon: 'git-branch-outline',   bg: '#f8fafc', text: '#334155', border: '#cbd5e1' },
-  AR_Laub:        { label: 'Laub AR',        icon: 'leaf-outline',         bg: '#fefce8', text: '#a16207', border: '#fde68a' },
-  Rasen_Fl1:      { label: 'Rasen Fl. 1',   icon: 'leaf',                 bg: '#f0fdf4', text: '#15803d', border: '#bbf7d0' },
-  Rasen_Fl2:      { label: 'Rasen Fl. 2',   icon: 'leaf',                 bg: '#f0fdf4', text: '#15803d', border: '#bbf7d0' },
-  Gittersteine:   { label: 'Gittersteine',   icon: 'grid-outline',         bg: '#ecfdf5', text: '#065f46', border: '#a7f3d0' },
-  Gartenpflege:   { label: 'Gartenpflege',   icon: 'flower-outline',       bg: '#fff1f2', text: '#be123c', border: '#fecdd3' },
-  Baeume_Pruefen: { label: 'Bäume Prüfen',  icon: 'analytics-outline',    bg: '#fffbeb', text: '#92400e', border: '#fcd34d' },
-  VEG_Laub:       { label: 'Laub VEG',       icon: 'leaf-outline',         bg: '#fefce8', text: '#a16207', border: '#fde68a' },
+// Symbole der Standard-Leistungen; Name und Farbe kommen aus dem Katalog der Firma.
+const SERVICE_ICONS: Record<string, string> = {
+  AR_Oeffen: 'walk-outline', AR_Hof: 'home-outline', Gullis: 'water-outline', Ablaufrinnen: 'git-branch-outline',
+  AR_Laub: 'leaf-outline', VEG_Laub: 'leaf-outline', Rasen_Fl1: 'leaf', Rasen_Fl2: 'leaf', Gittersteine: 'grid-outline',
+  Gartenpflege: 'flower-outline', Baeume_Pruefen: 'analytics-outline',
 };
 
 const statusLabel = (status: string) =>
@@ -61,6 +55,7 @@ type ServiceDetails = {
   isActive?: boolean;
   frequency?: string | null;
   months?: string[];
+  label?: string;
 };
 
 interface JobSite {
@@ -109,6 +104,7 @@ function addDays(dateStr: string, n: number): string {
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 
 export default function PlanningScreen() {
+  useCatalog();
   const { user } = useAuth();
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -457,16 +453,15 @@ export default function PlanningScreen() {
                   </View>
                   <View style={s.serviceChips}>
                     {dueServices.length > 0 ? (
-                      dueServices.map(([key]) => {
-                        const meta = SERVICE_META[key];
-                        if (!meta) return null;
+                      dueServices.map(([key, details]) => {
+                        const colors = serviceColors(key);
                         return (
                           <View
                             key={key}
-                            style={[s.serviceChip, { backgroundColor: meta.bg, borderColor: meta.border }]}
+                            style={[s.serviceChip, { backgroundColor: colors.bg, borderColor: colors.border }]}
                           >
-                            <Ionicons name={meta.icon as any} size={11} color={meta.text} />
-                            <Text style={[s.serviceChipText, { color: meta.text }]}>{categoryLabel(key)}</Text>
+                            <Ionicons name={(SERVICE_ICONS[key] ?? 'checkbox-outline') as any} size={11} color={colors.text} />
+                            <Text style={[s.serviceChipText, { color: colors.text }]}>{categoryLabel(key, details?.label)}</Text>
                           </View>
                         );
                       })
@@ -604,7 +599,7 @@ export default function PlanningScreen() {
                   <View style={s.summaryRow}>
                     <Text style={s.summaryLabel}>{t('plan.tasks', { count: dueServices.length })}</Text>
                     <Text style={s.summaryValue}>
-                      {dueServices.map(([k]) => categoryLabel(k)).join(', ')}
+                      {dueServices.map(([k, d]) => categoryLabel(k, d?.label)).join(', ')}
                     </Text>
                   </View>
                 )}
