@@ -112,7 +112,25 @@ describe('travel rules', () => {
     expect(bad.status).toBe(400);
   });
 
-  it('/api/geo/route applies the company\'s own threshold and bonus', async () => {
+  it('Masterplan-Jahr: Admin speichert es, jeder in der Firma liest es; ungültige Jahre lehnt die DB ab', async () => {
+    const admin = await tokenFor(fx.a, 'ADMIN');
+    const ok = await call(data, '/api/data', admin, {
+      action: 'update', table: 'companies', filters: { id: fx.a.id },
+      data: { masterplan_year: 2027, masterplan_loaded_at: '2026-12-21T10:00:00.000Z' },
+    });
+    expect(ok.status).toBe(200);
+    const read = await call(data, '/api/data', await tokenFor(fx.a, 'WORKER'), {
+      action: 'query', table: 'companies', filters: { id: fx.a.id }, select: 'id, masterplan_year, masterplan_loaded_at',
+    });
+    expect(read.status).toBe(200);
+    expect(read.json.data[0].masterplan_year).toBe(2027);
+    const bad = await call(data, '/api/data', admin, {
+      action: 'update', table: 'companies', filters: { id: fx.a.id }, data: { masterplan_year: 1999 },
+    });
+    expect(bad.status).toBe(400);
+  });
+
+    it('/api/geo/route applies the company\'s own threshold and bonus', async () => {
     stubGeoServices({ km: 85, minutes: 70 });
     await sql`UPDATE companies SET hq_lat = 52, hq_lng = 11.7, remote_threshold_km = 80, remote_bonus_minutes = 45 WHERE id = ${fx.a.id}`;
     await sql`UPDATE companies SET hq_lat = 52, hq_lng = 11.7 WHERE id = ${fx.b.id}`;

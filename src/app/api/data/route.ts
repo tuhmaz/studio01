@@ -40,6 +40,7 @@ const TABLE_COLUMNS = {
     'winter_auto_plan', 'winter_plan_min_temp_c', 'portal_show_worker_names',
     'betriebsnummer', 'payroll_u1_rate', 'payroll_u2_rate', 'payroll_overtime_pct',
     'payroll_iban', 'payroll_bic', 'payroll_account_holder',
+    'masterplan_year', 'masterplan_loaded_at',
   ]),
   job_assignments: new Set([
     'id', 'company_id', 'job_site_id', 'title', 'scheduled_date', 'status',

@@ -34,6 +34,7 @@ import { parseExcelDirect } from '@/ai/flows/parse-excel-direct';
 import { GERMAN_MONTHS } from '@/ai/flows/parse-excel-plan-shared';
 import { useToast } from '@/hooks/use-toast';
 import * as XLSX from 'xlsx';
+import { askPlanYear, detectPlanYear } from '@/lib/masterplan-year';
 import { UserRole, JobSite } from '@/lib/types';
 import { CUSTOM_CATEGORY, isCustomService, newServiceCode, serviceLabel, type CatalogItem } from '@/lib/services';
 import { refreshServiceCatalog, useServiceCatalog } from '@/hooks/use-service-catalog';
@@ -879,6 +880,18 @@ export default function JobsPage() {
     realtime: true,
   });
 
+  // Jahr des geladenen Masterplans (je Firma gespeichert)
+  const { data: companyRows, refresh: refreshCompany } = useQuery({
+    table: 'companies',
+    filters: hasContext ? { id: effectiveCompanyId } : undefined,
+    select: 'id, masterplan_year, masterplan_loaded_at',
+    enabled: hasContext,
+  });
+  const masterplan = (companyRows as any[] | undefined)?.[0] as { masterplan_year: number | null; masterplan_loaded_at: string | null } | undefined;
+  const masterplanYear = masterplan?.masterplan_year ?? null;
+  const masterplanLoaded = masterplan?.masterplan_loaded_at
+    ? new Date(masterplan.masterplan_loaded_at).toLocaleDateString('de-DE') : null;
+
   // Map snake_case DB rows → camelCase aliases for UI components
   const jobSites: JobSite[] = useMemo(() => {
     if (!jobSitesRaw) return [];
@@ -998,6 +1011,11 @@ export default function JobsPage() {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array', raw: false, cellStyles: true, sheetStubs: true });
 
+        // Jahr des Plans: aus Dateiname, Blattnamen oder Kopfzeilen – sonst nachfragen
+        const planYear = detectPlanYear(file.name, workbook)
+          ?? askPlanYear();
+        if (planYear == null) throw new Error('Import abgebrochen – kein Jahr für den Masterplan angegeben.');
+
         setImportStatus('Extrahiere Liegenschaften und Leistungskatalog...');
         const sites = await parseExcelDirect(workbook, data, {
           computeTravel: async site => {
@@ -1046,11 +1064,22 @@ export default function JobsPage() {
           if (!chunkRes.ok) { const j = await chunkRes.json(); throw new Error(j?.error ?? 'Upsert fehlgeschlagen'); }
         }
 
+        // Jahr merken (nur mit Recht „Firma bearbeiten“ – sonst bleibt die alte Angabe)
+        await fetch('/api/data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'update', table: 'companies', filters: { id: effectiveCompanyId },
+            data: { masterplan_year: planYear, masterplan_loaded_at: new Date().toISOString() },
+          }),
+        }).catch(() => null);
+
         toast({
-          title: 'Masterplan synchronisiert',
+          title: `Masterplan ${planYear} synchronisiert`,
           description: `${sites.length} Liegenschaften wurden erfolgreich importiert.`,
         });
         refreshSites();
+        refreshCompany();
       } catch (error: any) {
         toast({ variant: 'destructive', title: 'Import-Fehler', description: error.message });
       } finally {
@@ -1096,7 +1125,10 @@ export default function JobsPage() {
             <h1 className="text-2xl sm:text-4xl break-words hyphens-auto font-black uppercase text-primary tracking-tighter flex items-center gap-3">
               <CalendarDays className="w-8 h-8" /> Monatliche Indizierung
             </h1>
-            <p className="text-muted-foreground font-medium">Extraktion des monatlichen Arbeitsbedarfs aus dem Masterplan {new Date().getFullYear()}.</p>
+            <p className="text-muted-foreground font-medium">
+              Extraktion des monatlichen Arbeitsbedarfs aus dem Masterplan{masterplanYear ? ` ${masterplanYear}` : ''}.
+              {masterplanLoaded && <span className="block text-xs">Zuletzt geladen am {masterplanLoaded}.</span>}
+            </p>
           </div>
           <div className="flex flex-wrap gap-3">
             <input type="file" ref={fileInputRef} onChange={handleFileUpload} accept=".xlsx,.xls" className="hidden" id="excel-upload" />
@@ -1155,7 +1187,9 @@ export default function JobsPage() {
               <p className="text-5xl font-black relative z-10">{jobSites?.length || 0}</p>
               <div className="mt-6 flex items-center gap-2 relative z-10">
                 <CheckCircle2 className="w-5 h-5 text-white/50" />
-                <p className="text-[10px] text-white/70 font-bold uppercase tracking-widest">Masterplan {new Date().getFullYear()} v4.0</p>
+                <p className="text-[10px] text-white/70 font-bold uppercase tracking-widest">
+                  {masterplanYear ? `Masterplan ${masterplanYear}` : 'Masterplan – Jahr unbekannt'}{masterplanLoaded ? ` · ${masterplanLoaded}` : ''}
+                </p>
               </div>
             </Card>
 
