@@ -153,6 +153,21 @@ function enrichEntry(
   return { entry, assignment, site, worker };
 }
 
+const fmtDay = (d: Date) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/** Abrechnungsmonat (0–11) und Jahr, zu dem ein Tag gehört: ab dem 21. zählt er zum Folgemonat. */
+function periodOf(d: Date): { month: number; year: number } {
+  if (d.getDate() < 21) return { month: d.getMonth(), year: d.getFullYear() };
+  return d.getMonth() === 11 ? { month: 0, year: d.getFullYear() + 1 } : { month: d.getMonth() + 1, year: d.getFullYear() };
+}
+
+/** Zeitraum des Abrechnungsmonats: 21. Vormonat – 20. des Monats. */
+function periodWindow(month: number, year: number) {
+  const prevMonth = month === 0 ? 11 : month - 1;
+  const prevYear  = month === 0 ? year - 1 : year;
+  return { start: new Date(prevYear, prevMonth, 21, 0, 0, 0), end: new Date(year, month, 20, 23, 59, 59) };
+}
+
 function computeMonthlyStats(
   users: User[],
   timeEntries: TimeEntry[],
@@ -162,10 +177,7 @@ function computeMonthlyStats(
   year: number
 ): WorkerMonthStats[] {
   // Abrechnungszeitraum: 21. Vormonat – 20. Aktueller Monat
-  const prevMonth = month === 0 ? 11 : month - 1;
-  const prevYear  = month === 0 ? year - 1 : year;
-  const periodStart = new Date(prevYear, prevMonth, 21, 0, 0, 0);
-  const periodEnd   = new Date(year, month, 20, 23, 59, 59);
+  const { start: periodStart, end: periodEnd } = periodWindow(month, year);
 
   const relevant = timeEntries.filter(e => {
     if (e.status !== 'SUBMITTED' && e.status !== 'APPROVED') return false;
@@ -278,11 +290,13 @@ function computeSiteStats(
   month: number,
   year: number
 ): SiteStat[] {
+  // gleicher Zeitraum wie die Mitarbeiterwerte (21.–20.), sonst passen die Summen nicht zusammen
+  const { start, end } = periodWindow(month, year);
   const relevant = timeEntries.filter(e => {
     if (e.status !== 'SUBMITTED' && e.status !== 'APPROVED') return false;
     if (!e.clockInDateTime) return false;
     const d = new Date(e.clockInDateTime);
-    return d.getMonth() === month && d.getFullYear() === year;
+    return d >= start && d <= end;
   });
 
   const map = new Map<string, SiteStat>();
@@ -800,8 +814,13 @@ function WorkerDetailDialog({
 
 export default function ReportsPage() {
   const now = new Date();
+  // Start wie in der Lohnabrechnung im Kalendermonat; ab dem 21.12. läuft schon der Januar
+  // des Folgejahres – das Jahr muss dann wählbar sein.
+  const current = periodOf(now);
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
   const [selectedYear,  setSelectedYear]  = useState(now.getFullYear());
+  const yearOptions = Array.from(new Set([current.year, now.getFullYear(), now.getFullYear() - 1, now.getFullYear() - 2]))
+    .sort((a, b) => b - a);
   const [selectedWorkerStats, setSelectedWorkerStats] = useState<WorkerMonthStats | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfTitle, setPdfTitle] = useState('');
@@ -1070,7 +1089,11 @@ export default function ReportsPage() {
           <TabsContent value="auswertung" className="mt-0 space-y-8">
 
           {/* Month/Year selectors */}
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span className="text-xs text-muted-foreground mr-auto sm:mr-2">
+              Zeiten {fmtDay(periodWindow(selectedMonth, selectedYear).start)} – {fmtDay(periodWindow(selectedMonth, selectedYear).end)}
+              {selectedMonth === current.month && selectedYear === current.year && ' · läuft noch'}
+            </span>
             <Select value={String(selectedMonth)} onValueChange={v => setSelectedMonth(Number(v))}>
               <SelectTrigger className="w-36 font-bold">
                 <SelectValue />
@@ -1086,7 +1109,7 @@ export default function ReportsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {[now.getFullYear(), now.getFullYear() - 1].map(y => (
+                {yearOptions.map(y => (
                   <SelectItem key={y} value={String(y)} className="font-bold">{y}</SelectItem>
                 ))}
               </SelectContent>
