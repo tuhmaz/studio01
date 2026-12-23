@@ -703,9 +703,16 @@ export async function POST(req: NextRequest) {
           const beforeUpsert = table === 'job_assignments'
             ? await snapshotAssignments(db, session.companyId, rows.map(r => String(r.id ?? '')))
             : null;
+          // Jede vorhandene Zeile bekommt IHRE Werte (EXCLUDED), nicht die der ersten Zeile.
+          // Vorher: SET col = <Wert aus rows[0]> → beim erneuten Laden des Masterplans
+          // wurden alle Objekte mit den Daten von Objekt #01 überschrieben.
+          if (!updateColumns.length) return err('upsert requires at least one column besides id');
+          const setList = updateColumns
+            .map(col => db`${db(col)} = EXCLUDED.${db(col)}`)
+            .reduce((acc, part) => db`${acc}, ${part}`);
           const upserted = await db`
             INSERT INTO ${db(table)} ${db(rows)}
-            ON CONFLICT (id) DO UPDATE SET ${db(rows[0], ...updateColumns)}
+            ON CONFLICT (id) DO UPDATE SET ${setList}
             WHERE ${db(table)}.${db(scopeColumn)} = ${session.companyId}
             ${ownRowsOnly}
             ${table === 'users' ? db`AND ${db(table)}.role <> 'CLIENT'` : db``}
