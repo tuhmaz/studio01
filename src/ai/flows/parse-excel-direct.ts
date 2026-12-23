@@ -13,6 +13,25 @@ const MONTHLY_SHEET_NAMES = [
   'Jul.', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'
 ] as const;
 
+/** Monatskürzel, wie sie in den Leistungsmonaten gespeichert werden. */
+const MONTH_KEYS = MONTHLY_SHEET_NAMES.map(n => n.trim());
+
+/**
+ * Monatsblatt erkennen – tolerant gegen Schreibweisen und Tippfehler
+ * („Jui.“, „Juli“, „März“, „Sept“, „Dec“, Leerzeichen). Gibt den Index 0–11 zurück.
+ */
+export function monthOfSheet(sheetName: string): number | null {
+  const n = sheetName.trim().toLowerCase().replace(/ä/g, 'a').replace(/[^a-z]/g, '');
+  if (!n || n.length > 9) return null; // „Monatliche verteilung“ u. Ä. sind keine Monatsblätter
+  const prefixes: [string[], number][] = [
+    [['jan'], 0], [['feb'], 1], [['mar', 'maer', 'mrz'], 2], [['apr'], 3], [['mai', 'may'], 4],
+    [['jun'], 5], [['jul', 'jui'], 6], [['aug'], 7], [['sep'], 8], [['okt', 'oct'], 9],
+    [['nov'], 10], [['dez', 'dec'], 11],
+  ];
+  for (const [ps, idx] of prefixes) if (ps.some(p => n.startsWith(p))) return idx;
+  return null;
+}
+
 const SERVICE_CODES = [
   'AR_Oeffen', 'AR_Hof', 'Gullis', 'Ablaufrinnen',
   'AR_Laub', 'Rasen_Fl1', 'Rasen_Fl2', 'Gittersteine',
@@ -41,19 +60,23 @@ const MONTHLY_RIGHT_COLS: Record<string, number> = {
 };
 
 /**
- * ألوان التعبئة التي تدل على نشاط الخدمة في الشهر (ARGB بدون # أو THEME_X)
- * مستخرجة من تحليل excel_output_full.txt و styles.xml
+ * Bekannte Füllfarben aktiver Leistungen (ARGB bzw. THEME_x). Zusätzlich gilt jede andere
+ * kräftige Füllfarbe als aktiv (isActiveFill) – neue Farbtöne im Plan (z. B. FF006AFF)
+ * gingen sonst verloren. Inaktiv sind nur Weiß, sehr helle Töne und Theme 0 (Hintergrund).
  */
 const ACTIVE_FILL_COLORS = new Set([
-  'FF0432FF', // أزرق   → AR_Oeffen, AR_Hof, Gullis, Ablaufrinnen (Gullis sometimes uses blue but mostly black)
-  'FF009051', // أخضر   → Rasen_Fl1, Rasen_Fl2
-  'FF92D050', // أخضر فاتح → Gittersteine
-  'FFC00000', // أحمر   → Gartenpflege
-  'FF945200', // بني    → Baeume_Pruefen
-  'FFFFC000', // أصفر   → AR_Laub, VEG_Laub
-  'THEME_1',  // أسود (Theme) → Gullis, Ablaufrinnen
-  'FF000000', // أسود (RGB)   → Gullis, Ablaufrinnen
+  'FF0432FF', 'FF009051', 'FF92D050', 'FFC00000', 'FF945200', 'FFFFC000', 'THEME_1', 'FF000000',
 ]);
+
+export function isActiveFill(key: string): boolean {
+  if (!key) return false;
+  if (ACTIVE_FILL_COLORS.has(key)) return true;
+  if (key.startsWith('THEME_')) return key !== 'THEME_0';
+  const hex = key.length === 8 ? key.slice(2) : key;
+  if (!/^[0-9A-F]{6}$/.test(hex)) return false;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return !(r >= 0xE6 && g >= 0xE6 && b >= 0xE6); // Weiß/Hellgrau = Hintergrund
+}
 
 // ─── قراءة ZIP (xlsx) مباشرة من الذاكرة ────────────────────────────────────
 
@@ -114,6 +137,8 @@ function parseFillColors(stylesXml: string): string[] {
   for (const m of section.matchAll(/<fill>([\s\S]*?)<\/fill>/g)) {
     const fillInner = m[1];
     let colorKey = '';
+    const pattern = fillInner.match(/patternType="([^"]+)"/)?.[1];
+    if (!pattern || pattern === 'none') { fills.push(''); continue; }
     
     const rgbMatch = fillInner.match(/fgColor[^>]+rgb="([0-9A-Fa-f]{6,8})"/);
     if (rgbMatch) {
@@ -172,6 +197,7 @@ async function buildActiveCellsMap(
   rawData: Uint8Array,
   sheetNames: readonly string[]
 ): Promise<Map<string, Set<string>>> {
+  // Schlüssel = tatsächlicher Blattname
   const result = new Map<string, Set<string>>();
 
   const stylesXml = await readZipEntry(rawData, 'xl/styles.xml');
@@ -184,7 +210,7 @@ async function buildActiveCellsMap(
   const activeStyleIds = new Set<number>();
   for (let i = 0; i < xfs.length; i++) {
     const fillId = xfs[i];
-    if (fillId < fills.length && ACTIVE_FILL_COLORS.has(fills[fillId])) {
+    if (fillId < fills.length && isActiveFill(fills[fillId])) {
       activeStyleIds.add(i);
     }
   }
@@ -275,10 +301,19 @@ export interface ParseExcelOptions {
   computeTravel?: (site: { address: string; city: string; postalCode: string }) => Promise<SiteTravel | null>;
 }
 
+/** Was beim Lesen auffiel – für die Rückmeldung nach dem Import. */
+export interface ParseReport {
+  monthsFound: string[];
+  monthsMissing: string[];
+  /** Leistung laut „Häufigkeit“ aktiv, aber in keinem Monatsblatt eingefärbt */
+  withoutMonths: { id: string; address: string; service: string; frequency: string | null }[];
+}
+
 export async function parseExcelDirect(
   workbook: XLSX.WorkBook,
   rawData: Uint8Array,
   options: ParseExcelOptions = {},
+  report: ParseReport = { monthsFound: [], monthsMissing: [], withoutMonths: [] },
 ): Promise<ParsedSite[]> {
   const sitesMap = new Map<string, ParsedSite>();
 
@@ -339,17 +374,24 @@ export async function parseExcelDirect(
   }
 
   // ─── الخطوة 2: بناء خريطة الخلايا النشطة من XML مباشرة ───
-  const activeCellsMap = await buildActiveCellsMap(rawData, MONTHLY_SHEET_NAMES);
+  // Monatsblätter tolerant erkennen (z. B. „Jui.“ statt „Jul.“); je Monat das erste passende Blatt
+  const monthSheets = new Map<number, string>();
+  for (const name of workbook.SheetNames) {
+    const m = monthOfSheet(name);
+    if (m != null && !monthSheets.has(m)) monthSheets.set(m, name);
+  }
+  report.monthsFound = [...monthSheets.keys()].sort((a, b) => a - b).map(i => MONTH_KEYS[i]);
+  report.monthsMissing = MONTH_KEYS.filter((_, i) => !monthSheets.has(i));
+  const activeCellsMap = await buildActiveCellsMap(rawData, [...monthSheets.values()]);
 
   // ─── الخطوة 3: قراءة الأوراق الشهرية باستخدام الخريطة ───
-  for (const actualSheetName of workbook.SheetNames) {
-    const matchingSheetName = MONTHLY_SHEET_NAMES.find(s => s.trim() === actualSheetName.trim());
-    if (!matchingSheetName) continue;
+  for (const [monthIdx, actualSheetName] of monthSheets) {
+    const monthKey = MONTH_KEYS[monthIdx];
 
     const ws = workbook.Sheets[actualSheetName];
     if (!ws || !ws['!ref']) continue;
 
-    const activeCells = activeCellsMap.get(matchingSheetName) ?? new Set<string>();
+    const activeCells = activeCellsMap.get(actualSheetName) ?? new Set<string>();
     const range = XLSX.utils.decode_range(ws['!ref']);
 
     for (let r = range.s.r; r <= range.e.r; r++) {
@@ -399,7 +441,6 @@ export async function parseExcelDirect(
         const rightAddr = XLSX.utils.encode_cell({ r, c: MONTHLY_RIGHT_COLS[code] });
 
         if (activeCells.has(rightAddr)) {
-          const monthKey = matchingSheetName.trim();
           const svc = site.services[code];
           if (!svc.months.includes(monthKey)) svc.months.push(monthKey);
 
@@ -416,5 +457,9 @@ export async function parseExcelDirect(
     }
   }
 
-  return Array.from(sitesMap.values());
+  const sites = Array.from(sitesMap.values());
+  report.withoutMonths = sites.flatMap(site => Object.entries(site.services)
+    .filter(([, v]) => v.isActive && v.months.length === 0)
+    .map(([service, v]) => ({ id: site.id, address: `${site.address}, ${site.city}`, service, frequency: v.frequency })));
+  return sites;
 }

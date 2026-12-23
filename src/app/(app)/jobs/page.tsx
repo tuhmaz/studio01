@@ -30,7 +30,7 @@ import {
   Table as TableIcon, CalendarDays, Info, Clock, Navigation,
   Plus, Pencil, Snowflake, 
 } from 'lucide-react';
-import { parseExcelDirect } from '@/ai/flows/parse-excel-direct';
+import { parseExcelDirect, type ParseReport } from '@/ai/flows/parse-excel-direct';
 import { GERMAN_MONTHS } from '@/ai/flows/parse-excel-plan-shared';
 import { useToast } from '@/hooks/use-toast';
 import * as XLSX from 'xlsx';
@@ -863,6 +863,7 @@ export default function JobsPage() {
   const [deletingSite, setDeletingSite] = useState<any | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importReport, setImportReport] = useState<(ParseReport & { year: number }) | null>(null);
   const { toast } = useToast();
   const { userProfile } = useAuth();
 
@@ -1017,6 +1018,7 @@ export default function JobsPage() {
         if (planYear == null) throw new Error('Import abgebrochen – kein Jahr für den Masterplan angegeben.');
 
         setImportStatus('Extrahiere Liegenschaften und Leistungskatalog...');
+        const report: ParseReport = { monthsFound: [], monthsMissing: [], withoutMonths: [] };
         const sites = await parseExcelDirect(workbook, data, {
           computeTravel: async site => {
             const res = await fetch('/api/geo/route', {
@@ -1028,7 +1030,7 @@ export default function JobsPage() {
             const r = await res.json();
             return r.distanceKm == null ? null : { distanceKm: r.distanceKm, travelMinutes: r.travelMinutes, isRemote: r.isRemote };
           },
-        });
+        }, report);
 
         if (sites.length === 0) {
           throw new Error('Keine Liegenschaften im Masterplan gefunden. Bitte prüfen Sie das Dateiformat.');
@@ -1076,8 +1078,9 @@ export default function JobsPage() {
 
         toast({
           title: `Masterplan ${planYear} synchronisiert`,
-          description: `${sites.length} Liegenschaften wurden erfolgreich importiert.`,
+          description: `${sites.length} Liegenschaften importiert · ${report.monthsFound.length} Monatsblätter gelesen.`,
         });
+        if (report.monthsMissing.length || report.withoutMonths.length) setImportReport({ ...report, year: planYear });
         refreshSites();
         refreshCompany();
       } catch (error: any) {
@@ -1252,6 +1255,38 @@ export default function JobsPage() {
       </div>
 
       {/* ── Dialogs ── */}
+
+      <Dialog open={!!importReport} onOpenChange={o => !o && setImportReport(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogTitle>Masterplan {importReport?.year}: bitte prüfen</DialogTitle>
+          <DialogDescription>
+            Der Import ist abgeschlossen. Diese Stellen im Plan sind unvollständig – bitte in der Excel-Datei prüfen und neu laden
+            oder die Objekte hier bearbeiten.
+          </DialogDescription>
+          {!!importReport?.monthsMissing.length && (
+            <p className="text-sm text-red-700">
+              Monatsblätter nicht gefunden: <b>{importReport.monthsMissing.join(', ')}</b> – für diese Monate wurden keine Leistungen übernommen.
+            </p>
+          )}
+          {!!importReport?.withoutMonths.length && (
+            <div className="space-y-2">
+              <p className="text-sm">
+                {importReport.withoutMonths.length} Leistung(en) haben in „Häufigkeit“ eine Anzahl, sind aber in keinem Monatsblatt eingefärbt –
+                sie werden im Tourplan nicht eingeplant:
+              </p>
+              <div className="max-h-72 overflow-y-auto rounded-xl border divide-y text-sm">
+                {importReport.withoutMonths.map(w => (
+                  <div key={`${w.id}-${w.service}`} className="flex justify-between gap-3 px-3 py-2">
+                    <span className="min-w-0"><b>#{w.id}</b> {w.address}</span>
+                    <span className="shrink-0 text-muted-foreground">{serviceLabel(w.service)}{w.frequency ? ` · ${w.frequency}` : ''}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex justify-end"><Button onClick={() => setImportReport(null)}>OK</Button></div>
+        </DialogContent>
+      </Dialog>
 
       <SiteDetailDialog
         site={viewingSite}
