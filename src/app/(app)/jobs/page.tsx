@@ -1096,6 +1096,11 @@ export default function JobsPage() {
 
   const clearAllSites = async () => {
     if (!jobSites?.length || !effectiveCompanyId) return;
+    if (!window.confirm(
+      `Wirklich alle ${jobSites.length} Objekte löschen?\n\n` +
+      'Objekte mit Einsätzen oder erfassten Zeiten werden nicht gelöscht. ' +
+      'Für einen neuen Masterplan ist Löschen nicht nötig – „Masterplan laden“ aktualisiert die vorhandenen Objekte.',
+    )) return;
     setIsParsing(true);
     setImportStatus('Lösche Datenbank-Einträge...');
     const clearRes = await fetch('/api/data', {

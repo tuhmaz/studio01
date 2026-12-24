@@ -142,6 +142,9 @@ describe('Ändern und beenden', () => {
   });
 
   it('Objekt löschen beendet den Dauerplan samt künftiger Einsätze', async () => {
+    // Objekt ohne erfasste Zeiten/vergangene Einsätze – nur dann darf es gelöscht werden
+    await sql`DELETE FROM time_entries WHERE job_site_id = ${fx.a.jobSiteId}`;
+    await sql`DELETE FROM job_assignments WHERE job_site_id = ${fx.a.jobSiteId}`;
     await create();
     const res = await call(dataApi, '/api/data', await tokenFor(fx.a, 'ADMIN'), { action: 'delete', table: 'job_sites', filters: { id: fx.a.jobSiteId } });
     expect(res.status).toBe(200);
