@@ -8,7 +8,7 @@ import { withTenant } from '@/lib/db';
 import { getEntitlement } from '@/lib/billing/entitlement';
 import { plans, trialDays, vatRate } from '@/lib/billing/pricing';
 import { mollieConfigured } from '@/lib/billing/mollie';
-import { sellerMissing } from '@/lib/billing/invoices';
+import { billingTestMode, sellerMissing } from '@/lib/billing/invoices';
 import { appUrl } from '@/lib/mail';
 import { billingSession } from '@/lib/billing/route-helpers';
 
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
       vatRate: vatRate(),
       trialDays: trialDays(),
       canManage: session.role === 'ADMIN' || session.role === 'SUPER_ADMIN',
-      setup: { mollie: mollieConfigured(), appUrl: appUrl(), sellerMissing: sellerMissing() },
+      setup: { mollie: mollieConfigured(), testMode: billingTestMode(), appUrl: appUrl(), sellerMissing: sellerMissing() },
     },
   });
 }

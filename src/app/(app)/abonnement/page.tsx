@@ -40,7 +40,7 @@ interface BillingData {
   vatRate: number;
   trialDays: number;
   canManage: boolean;
-  setup: { mollie: boolean; appUrl: string | null; sellerMissing: string[] };
+  setup: { mollie: boolean; testMode?: boolean; appUrl: string | null; sellerMissing: string[] };
 }
 
 const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('de-DE') : '—');
@@ -184,6 +184,14 @@ function AbonnementInner() {
           <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-muted-foreground" /></div>
         ) : (
           <>
+            {data.setup.testMode && (
+              <Card className="rounded-2xl border-sky-300 bg-sky-50 shadow-none">
+                <CardContent className="p-4 text-sm text-sky-900">
+                  <p className="font-bold">Testmodus (Mollie test_-Schlüssel)</p>
+                  <p>Zahlungen sind nicht echt. Rechnungen erhalten Nummern TEST-… und sind keine gültigen Rechnungen.</p>
+                </CardContent>
+              </Card>
+            )}
             {data.canManage && (!data.setup.mollie || data.setup.sellerMissing.length > 0 || !data.setup.appUrl) && e?.state !== 'exempt' && (
               <Card className="rounded-2xl border-amber-300 bg-amber-50 shadow-none">
                 <CardContent className="p-4 text-sm text-amber-900 flex gap-3">
