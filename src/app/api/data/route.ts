@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { SiteHistoryError, assertNoSiteHistory } from '@/lib/site-history';
 import { SessionPayload } from '@/lib/auth-server';
 import sql, { withTenant, type Db } from '@/lib/db';
 import { getRequestSession } from '@/lib/request-context';
@@ -177,6 +178,7 @@ function safeDataError(error: unknown): { message: string; status: number } {
   if (error instanceof MediaError) return { message: error.message, status: 400 };
   if (error instanceof TeamLeadError) return { message: error.message, status: 403 };
   if (error instanceof EmploymentError) return { message: error.message, status: 400 };
+  if (error instanceof SiteHistoryError) return { message: error.message, status: 409 };
   if (error instanceof BillingError) return { message: error.message, status: error.status };
   if (error instanceof PayrollFieldError) return { message: error.message, status: 400 };
   if (error instanceof TimeEntryLockedError) return { message: error.message, status: 403 };
@@ -820,7 +822,10 @@ export async function POST(req: NextRequest) {
           }
           if (table === 'job_sites') {
             const sites = (await db`SELECT id FROM job_sites WHERE ${whereClause}`).map(r => r.id as string);
+            // Dauerpläne enden samt künftiger Einsätze; was danach noch übrig ist, ist Verlauf.
+            // Alles läuft in einer Transaktion – schlägt die Prüfung fehl, bleiben die Pläne erhalten.
             await endPlansOfSites(db, session.companyId, sites, session.userId);
+            await assertNoSiteHistory(db, session.companyId, sites);
           }
           await db`DELETE FROM ${db(table)} WHERE ${whereClause}`;
           if (beforeDelete) await notifyAssignmentChanges(db, session.companyId, beforeDelete, [], session.userId);

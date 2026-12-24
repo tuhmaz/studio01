@@ -52,3 +52,34 @@ describe('Upsert mehrerer Zeilen', () => {
     expect(r.services.AR_Hof.frequency).toBe('6 X Jähr.');
   });
 });
+
+describe('Objekte löschen', () => {
+  it('Objekt mit Einsätzen/Zeiten wird nicht gelöscht – Verbindungen bleiben', async () => {
+    const token = await tokenFor(fx.a, 'ADMIN');
+    const res = await call(POST, '/api/data', token, { action: 'delete', table: 'job_sites', filters: { company_id: fx.a.id } });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toMatch(/Löschen nicht möglich/);
+    const [a] = await sql`SELECT job_site_id FROM job_assignments WHERE id = ${fx.a.assignmentId}`;
+    expect(a.job_site_id).toBe(fx.a.jobSiteId);
+  });
+
+  it('Objekt ohne Verlauf kann gelöscht werden', async () => {
+    const token = await tokenFor(fx.a, 'ADMIN');
+    await sql`INSERT INTO job_sites (id, company_id, name, address, city) VALUES ('leer-1', ${fx.a.id}, 'Leer', 'Weg 1', 'Ort')`;
+    const res = await call(POST, '/api/data', token, { action: 'delete', table: 'job_sites', filters: { id: 'leer-1' } });
+    expect(res.status).toBe(200);
+    expect((await sql`SELECT 1 FROM job_sites WHERE id = 'leer-1'`).length).toBe(0);
+  });
+});
+
+describe('Objekte löschen – Rollback', () => {
+  it('abgelehntes Löschen lässt den Dauerplan bestehen', async () => {
+    await sql`INSERT INTO visit_plans (company_id, job_site_id, weekdays, interval_weeks, start_date, service_codes, state)
+              VALUES (${fx.a.id}, ${fx.a.jobSiteId}, ARRAY[1]::smallint[], 1, '2026-12-01', ARRAY['AR_Hof'], 'ST')`;
+    const before = (await sql`SELECT count(*)::int AS n FROM visit_plans WHERE job_site_id = ${fx.a.jobSiteId}`)[0].n;
+    expect(before).toBe(1);
+    const res = await call(POST, '/api/data', await tokenFor(fx.a, 'ADMIN'), { action: 'delete', table: 'job_sites', filters: { id: fx.a.jobSiteId } });
+    expect(res.status).toBe(409);
+    expect((await sql`SELECT count(*)::int AS n FROM visit_plans WHERE job_site_id = ${fx.a.jobSiteId}`)[0].n).toBe(before);
+  });
+});
