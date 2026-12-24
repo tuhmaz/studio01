@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { usePathname, useRouter } from 'next/navigation';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { UserRole } from '@/lib/types';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -146,7 +146,6 @@ export function Shell({ children, userRole, userName }: ShellProps) {
         <SidebarFooter className="p-4 mt-auto">
           <div className="bg-sidebar-accent/50 p-4 rounded-xl flex items-center gap-3 mb-2">
             <Avatar>
-              <AvatarImage src={`https://picsum.photos/seed/${userName}/100/100`} />
               <AvatarFallback>{userName.charAt(0)}</AvatarFallback>
             </Avatar>
             <div className="flex-1 overflow-hidden">

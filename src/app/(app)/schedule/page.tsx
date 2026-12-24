@@ -51,7 +51,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Separator } from '@/components/ui/separator';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
 import { DEFECT_CATEGORY } from '@/lib/services';
 import { useServiceCatalog } from '@/hooks/use-service-catalog';
@@ -490,7 +490,6 @@ export default function SchedulePage() {
                               <div className="flex items-center -space-x-3 p-3 bg-muted/20 rounded-2xl md:w-36 justify-center border-2 border-dashed border-primary/10">
                                 {assignedWorkers.map((worker) => (
                                   <Avatar key={worker.id} className="border-4 border-white w-10 h-10 shadow-lg">
-                                    <AvatarImage src={`https://picsum.photos/seed/${worker.id}/100/100`} />
                                     <AvatarFallback className="font-black text-xs">{worker.name.charAt(0)}</AvatarFallback>
                                   </Avatar>
                                 ))}
@@ -541,7 +540,6 @@ export default function SchedulePage() {
                               {assignedWorkers.map(worker => (
                                 <div key={worker.id} className="p-3 bg-white border-2 border-gray-50 rounded-2xl flex items-center gap-4 hover:shadow-md transition-all">
                                   <Avatar className="w-10 h-10 shadow-sm">
-                                    <AvatarImage src={`https://picsum.photos/seed/${worker.id}/100/100`} />
                                     <AvatarFallback className="font-black text-sm">{worker.name.charAt(0)}</AvatarFallback>
                                   </Avatar>
                                   <div className="flex-1 min-w-0">

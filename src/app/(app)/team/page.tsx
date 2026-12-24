@@ -29,7 +29,7 @@ import { User as UserType, UserRole } from '@/lib/types';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useAuth } from '@/db/provider';
 import { useQuery } from '@/db/use-query';
 import { EMPTY_PAYROLL, PayrollFields, payrollErrors, payrollFromRow, payrollToRow, type PayrollForm } from '@/components/team/PayrollFields';
@@ -586,7 +586,6 @@ export default function TeamPage() {
                 <div className="h-1.5 w-full bg-primary/10 group-hover:bg-primary transition-colors" />
                 <CardHeader className="flex flex-row items-center gap-4 pb-2">
                   <Avatar className="w-12 h-12 shadow-md">
-                    <AvatarImage src={`https://picsum.photos/seed/${member.id}/100/100`} />
                     <AvatarFallback className="font-black text-primary">{member.name.charAt(0)}</AvatarFallback>
                   </Avatar>
                   <div className="flex-1 min-w-0">
