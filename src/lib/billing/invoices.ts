@@ -69,14 +69,24 @@ export interface InvoiceInput {
   grossCents: number;
 }
 
-async function nextNumber(db: Db, year: number): Promise<string> {
+/** Zahlungen mit einem test_-Schlüssel sind keine echten Umsätze. */
+export const billingTestMode = () => (process.env.MOLLIE_API_KEY ?? '').startsWith('test_');
+
+/**
+ * Lückenlose Nummer je Jahr (GoBD). Testzahlungen bekommen einen eigenen Kreis
+ * (TEST-2026-00001, Zähler unter -Jahr), damit sie den echten Kreis nicht belegen.
+ */
+async function nextNumber(db: Db, year: number, test: boolean): Promise<string> {
+  const key = test ? -year : year;
   const [row] = await db`
-    INSERT INTO invoice_sequences (year, last) VALUES (${year}, 1)
+    INSERT INTO invoice_sequences (year, last) VALUES (${key}, 1)
     ON CONFLICT (year) DO UPDATE SET last = invoice_sequences.last + 1
     RETURNING last
   `;
-  return `RE-${year}-${String(row.last).padStart(5, '0')}`;
+  return `${test ? 'TEST' : 'RE'}-${year}-${String(row.last).padStart(5, '0')}`;
 }
+
+export const isTestInvoice = (number: string) => number.startsWith('TEST-');
 
 /** Rechnung zu einer bezahlten Zahlung (idempotent: zweiter Aufruf liefert die vorhandene). */
 export async function issueInvoice(db: Db, input: InvoiceInput): Promise<{ id: string; number: string }> {
@@ -88,7 +98,7 @@ export async function issueInvoice(db: Db, input: InvoiceInput): Promise<{ id: s
       FROM companies WHERE id = ${input.companyId}
   `;
   const year = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric' }).format(new Date()));
-  const number = await nextNumber(db, year);
+  const number = await nextNumber(db, year, billingTestMode());
   const id = `inv-${randomUUID()}`;
   await db`
     INSERT INTO invoices (id, company_id, number, payment_id, seller, buyer, lines,

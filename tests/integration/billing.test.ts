@@ -66,7 +66,7 @@ let fx: Fixtures;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
 
 beforeAll(() => {
-  process.env.MOLLIE_API_KEY = 'test_abcdefghijklmnopqrstuvwxyz';
+  process.env.MOLLIE_API_KEY = 'live_abcdefghijklmnopqrstuvwxyz';
   process.env.MOLLIE_API_URL = 'https://api.mollie.test/v2';
   process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.test';
 });
@@ -142,6 +142,17 @@ describe('Abschluss', () => {
       webhookUrl: 'https://app.example.test/api/billing/webhook', redirectUrl: expect.stringContaining('https://app.example.test/abonnement'),
     });
     expect((await sql`SELECT vat_id FROM companies WHERE id = 'co-a'`)[0].vat_id).toBe('DE123456789');
+  });
+
+  it('Testmodus (test_-Schlüssel): eigener Nummernkreis TEST-, echter Kreis bleibt frei', async () => {
+    const live = process.env.MOLLIE_API_KEY;
+    process.env.MOLLIE_API_KEY = 'test_abcdefghijklmnopqrstuvwxyz';
+    try {
+      await notify(await subscribe(6));
+    } finally { process.env.MOLLIE_API_KEY = live; }
+    const year = today().slice(0, 4);
+    expect((await sql`SELECT number FROM invoices`).map(r => r.number)).toEqual([`TEST-${year}-00001`]);
+    expect(await sql`SELECT year, last FROM invoice_sequences ORDER BY year`).toEqual([{ year: -Number(year), last: 1 }]);
   });
 
   it('Zahlung bestätigt → Abo aktiv, Mollie-Abo ab Laufzeitende, Rechnung genau einmal', async () => {

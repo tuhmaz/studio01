@@ -51,7 +51,13 @@ export function buildInvoicePdf(inv: InvoiceData): { blob: Blob; filename: strin
   doc.text([s.street, `${s.postalCode} ${s.city}`, s.email ?? ''].filter(Boolean), 190, 28, { align: 'right' });
 
   doc.setTextColor(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
-  doc.text('Rechnung', M, 92);
+  const test = inv.number.startsWith('TEST-');
+  doc.text(test ? 'Testrechnung' : 'Rechnung', M, 92);
+  if (test) {
+    doc.setTextColor(200, 0, 0); doc.setFontSize(9);
+    doc.text('Testzahlung (Mollie-Testmodus) – keine gültige Rechnung, keine Umsatzsteuer geschuldet.', M, 98);
+    doc.setTextColor(20); doc.setFontSize(16);
+  }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   const meta: Array<[string, string]> = [
     ['Rechnungsnummer', inv.number],
